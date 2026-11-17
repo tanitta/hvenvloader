@@ -1,0 +1,5 @@
+Server listening on 127.0.0.1 port 49222.
+Accepted publickey for tanitta from 127.0.0.1 port 58914 ssh2: ED25519 SHA256:7UZ1YlrVS62L2bdm3JUYNuqfUiZyqDunZfng/ziOYJU
+Accepted publickey for tanitta from 127.0.0.1 port 50355 ssh2: ED25519 SHA256:7UZ1YlrVS62L2bdm3JUYNuqfUiZyqDunZfng/ziOYJU
+debug1: session_exit_message: session 0 channel 0 pid 41944 exit 0
+debug1: session_exit_message: release channel 0

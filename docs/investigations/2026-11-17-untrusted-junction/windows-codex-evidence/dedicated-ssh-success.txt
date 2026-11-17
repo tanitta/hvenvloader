@@ -1,0 +1,9 @@
+{"python": "D:\\dev\\houdini-assetto-corsa-testbed\\.venv\\Scripts\\python.exe", "pid": 71544, "ppid": 33680}
+{"pid": 71544, "ok": true, "flags": 0, "enforce": false, "audit": false}
+{"pid": 33680, "ok": true, "flags": 0, "enforce": false, "audit": false}
+{"root": "C:\\Users\\tanitta\\Documents\\houdini22.0\\packages\\hvenvloader", "action": "CreateFileW", "winerror": 0}
+{"root": "C:\\Users\\tanitta\\Documents\\houdini22.0\\packages\\hvenvloader", "action": "listdir", "ok": true, "value": 21}
+{"root": "C:\\Users\\tanitta\\Documents\\houdini22.0\\packages\\hvenvloader", "action": "read", "ok": true, "value": 12164}
+{"root": "D:\\dev\\hvenvloader", "action": "CreateFileW", "winerror": 0}
+{"root": "D:\\dev\\hvenvloader", "action": "listdir", "ok": true, "value": 21}
+{"root": "D:\\dev\\hvenvloader", "action": "read", "ok": true, "value": 12164}

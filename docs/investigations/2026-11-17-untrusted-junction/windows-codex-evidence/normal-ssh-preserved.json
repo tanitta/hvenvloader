@@ -1,0 +1,7 @@
+{
+    "normal_service_pid":  10604,
+    "normal_config_sha256":  "8B60B9E31E88C51AA2E3F6417C87A509307D26175F7BDD37747C063A77E533C1",
+    "mitigation_hex":  "00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-00-10",
+    "research_listener_remaining":  0,
+    "research_process_remaining":  0
+}

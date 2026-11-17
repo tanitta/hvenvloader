@@ -2,6 +2,8 @@
 
 2026-11-17、Windows端末TRIT38。発端はカード `t_c9aea7fe`。
 
+2026-11-18の追加調査は [windows-codexだけを専用SSHプロセスへ分離する方法](2026-11-18-windows-codex-isolation.md) に記録した。通常SSHのRedirectionGuardを維持したまま、別名の一時SSHサーバー経由で既存junctionを読めることを確認した。
+
 ## 判明した原因
 
 この端末では、OpenSSH配下の実行プロセスにRedirectionGuardの強制設定があり、既存のhvenvloaderジャンクションをたどる際にWindowsがエラー448を返す。同じユーザーのローカル対話トークンでは同じパスを読める。実体パスは両方の実行経路で読める。アクセス権の不足やリンク先の消失では説明できず、プロセスのRedirectionGuard設定とジャンクションの信頼判定の組み合わせによる拒否と判断する。

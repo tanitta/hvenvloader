@@ -1,0 +1,9 @@
+﻿{"python": "D:\\dev\\houdini-assetto-corsa-testbed\\.venv\\Scripts\\python.exe", "pid": 67840, "ppid": 70280}
+{"pid": 67840, "ok": true, "flags": 1, "enforce": true, "audit": false}
+{"pid": 70280, "ok": true, "flags": 1, "enforce": true, "audit": false}
+{"root": "C:\\Users\\tanitta\\Documents\\houdini22.0\\packages\\hvenvloader", "action": "CreateFileW", "winerror": 448}
+{"root": "C:\\Users\\tanitta\\Documents\\houdini22.0\\packages\\hvenvloader", "action": "listdir", "ok": false, "winerror": 448, "error": "[WinError 448] 信頼されていないマウントポイントが含まれているため、パスをスキャンできません。: 'C:\\\\Users\\\\tanitta\\\\Documents\\\\houdini22.0\\\\packages\\\\hvenvloader'"}
+{"root": "C:\\Users\\tanitta\\Documents\\houdini22.0\\packages\\hvenvloader", "action": "read", "ok": false, "winerror": null, "error": "[Errno 22] Invalid argument: 'C:\\\\Users\\\\tanitta\\\\Documents\\\\houdini22.0\\\\packages\\\\hvenvloader\\\\scripts\\\\python\\\\hvenvloader\\\\package_sync.py'"}
+{"root": "D:\\dev\\hvenvloader", "action": "CreateFileW", "winerror": 0}
+{"root": "D:\\dev\\hvenvloader", "action": "listdir", "ok": true, "value": 21}
+{"root": "D:\\dev\\hvenvloader", "action": "read", "ok": true, "value": 12164}

@@ -1,0 +1,19 @@
+
+
+FullName : C:\Users\tanitta\AppData\Local\Temp\hvenvloader-junction-investigation-20261117-high
+LinkType : Junction
+Target   : {D:\dev\hvenvloader}
+
+
+
+
+Name
+----
+.codex-plugin
+bin
+build
+
+
+
+import json
+import locale

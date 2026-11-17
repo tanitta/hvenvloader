@@ -1,0 +1,36 @@
+
+
+PSMessageDetails      :
+Exception             : System.IO.IOException: 信頼されていないマウントポイントが含まれているため、パスをスキャンできません。
+
+                           場所 System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+                           場所 System.IO.FileSystemEnumerableIterator`1.CommonInit()
+                           場所 System.IO.FileSystemEnumerableIterator`1..ctor(String path, String originalUserPath, String searchPattern, SearchOption searchOption, SearchResultHandler`1 resultHandler, Boolean checkHost)
+                           場所 System.IO.DirectoryInfo.EnumerateDirectories()
+                           場所 Microsoft.PowerShell.Commands.FileSystemProvider.Dir(DirectoryInfo directory, Boolean recurse, UInt32 depth, Boolean nameOnly, ReturnContainers returnContainers, InodeTracker tracker)
+TargetObject          : C:\Users\tanitta\Documents\houdini22.0\packages\hvenvloader
+CategoryInfo          : ReadError: (C:\Users\tanitt...ges\hvenvloader:String) [Get-ChildItem], IOException
+FullyQualifiedErrorId : DirIOError,Microsoft.PowerShell.Commands.GetChildItemCommand
+ErrorDetails          :
+InvocationInfo        : System.Management.Automation.InvocationInfo
+ScriptStackTrace      : <ScriptBlock>、<ファイルなし>: 行 2
+PipelineIterationInfo : {}
+
+
+
+
+
+
+Message        : 信頼されていないマウントポイントが含まれているため、パスをスキャンできません。
+
+Data           : {}
+InnerException :
+TargetSite     : Void WinIOError(Int32, System.String)
+StackTrace     :    場所 System.IO.__Error.WinIOError(Int32 errorCode, String maybeFullPath)
+                    場所 System.IO.FileSystemEnumerableIterator`1.CommonInit()
+                    場所 System.IO.FileSystemEnumerableIterator`1..ctor(String path, String originalUserPath, String searchPattern, SearchOption searchOption, SearchResultHandler`1 resultHandler, Boolean checkHost)
+                    場所 System.IO.DirectoryInfo.EnumerateDirectories()
+                    場所 Microsoft.PowerShell.Commands.FileSystemProvider.Dir(DirectoryInfo directory, Boolean recurse, UInt32 depth, Boolean nameOnly, ReturnContainers returnContainers, InodeTracker tracker)
+HelpLink       :
+Source         : mscorlib
+HResult        : -2147024448

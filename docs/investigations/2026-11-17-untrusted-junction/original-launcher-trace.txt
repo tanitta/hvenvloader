@@ -1,0 +1,27 @@
+HVENVLOADER=C:\Users\tanitta\Documents\houdini22.0\packages\hvenvloader
+HVENVLOADER_EDITABLE_PACKAGE_DIR=D:\dev\workroom\hvenvloader-junction-investigation\original\.hvenvloader\editable_packages
+HVENVLOADER_LAUNCHER=1
+HVENVLOADER_LAUNCHER_PATH=D:\dev\workroom\hvenvloader-junction-investigation\original\houdini.trace.bat
+HVENVLOADER_PACKAGE_SYNC=C:\Users\tanitta\Documents\houdini22.0\packages\hvenvloader\scripts\python\hvenvloader\package_sync.py
+HVENVLOADER_PROJECT_PACKAGE_DIR=D:\dev\workroom\hvenvloader-junction-investigation\original\packages
+HVENVLOADER_PYTHONPATH=D:\dev\workroom\hvenvloader-junction-investigation\original\\.venv\Lib\site-packages
+HVENVLOADER_PYTHON_PATHS=D:\dev\workroom\hvenvloader-junction-investigation\original\\.venv\Lib\site-packages\_hvenvloader_python_paths.txt
+{"HVENVLOADER": "C:\\Users\\tanitta\\Documents\\houdini22.0\\packages\\hvenvloader", "HVENVLOADER_LAUNCHER_PATH": "D:\\dev\\workroom\\hvenvloader-junction-investigation\\original\\houdini.trace.bat", "HVENVLOADER_SYNCED": null, "HVENVLOADER_PACKAGE_SYNC": "C:\\Users\\tanitta\\Documents\\houdini22.0\\packages\\hvenvloader\\scripts\\python\\hvenvloader\\package_sync.py", "HOUDINI_PACKAGE_DIR": "D:\\dev\\workroom\\hvenvloader-junction-investigation\\original\\\\.venv\\Lib\\site-packages", "HOUDINI_USER_PREF_DIR": "C:/Users/tanitta/Documents/houdini22.0"}
+{"python": "D:\\dev\\workroom\\hvenvloader-junction-investigation\\original\\.venv\\Scripts\\python.exe", "pid": 70504, "ppid": 61684}
+{"pid": 70504, "ok": true, "flags": 1, "enforce": true, "audit": false}
+{"pid": 61684, "ok": true, "flags": 1, "enforce": true, "audit": false}
+{"root": "C:\\Users\\tanitta\\Documents\\houdini22.0\\packages\\hvenvloader", "action": "CreateFileW", "winerror": 448}
+{"root": "C:\\Users\\tanitta\\Documents\\houdini22.0\\packages\\hvenvloader", "action": "listdir", "ok": false, "winerror": 448, "error": "[WinError 448] 信頼されていないマウントポイントが含まれているため、パスをスキャンできません。: 'C:\\\\Users\\\\tanitta\\\\Documents\\\\houdini22.0\\\\packages\\\\hvenvloader'"}
+{"root": "C:\\Users\\tanitta\\Documents\\houdini22.0\\packages\\hvenvloader", "action": "read", "ok": false, "winerror": null, "error": "[Errno 22] Invalid argument: 'C:\\\\Users\\\\tanitta\\\\Documents\\\\houdini22.0\\\\packages\\\\hvenvloader\\\\scripts\\\\python\\\\hvenvloader\\\\package_sync.py'"}
+{"root": "D:\\dev\\hvenvloader", "action": "CreateFileW", "winerror": 0}
+{"root": "D:\\dev\\hvenvloader", "action": "listdir", "ok": true, "value": 20}
+{"root": "D:\\dev\\hvenvloader", "action": "read", "ok": true, "value": 12164}
+Usage: houbridge session new [OPTIONS]
+
+  Start a new Houdini session.
+
+Options:
+  --file <path>      Open this HIP file in the new session.
+  --headless         Launch the corresponding headless Houdini runtime.
+  --hcommand <path>  Override the configured Houdini launch executable.
+  --help             Show this message and exit.

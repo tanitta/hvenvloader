@@ -118,7 +118,9 @@ Arguments passed to the launcher are forwarded to Houdini in the same order. For
 
 If you do not use the shelf tool, copy the appropriate launcher (`houdini.bat` or `houdini.sh`) into your project root manually and edit the Houdini executable path and `HOUDINI_USER_PREF_DIR` values for your environment.
 
-The project root used at launch time is always the directory containing the launcher. The shelf tools use `$JOB` only as the initial project-root value in their UI. The `.hvenvloader/` directory is reserved for generated state managed by hvenvloader; its `editable_packages/` contents may be rebuilt or removed and should normally be excluded from version control. The optional `<project-root>/packages/` directory contains regular Houdini Packages. Its contents can still be managed manually, or packages can be installed and removed with `venv > Manage Regular Packages`.
+The project root used at launch time is always the directory containing the launcher. The shelf tools use `$JOB` as the initial project-root value in their UI. The `.hvenvloader/` directory is reserved for generated state managed by hvenvloader; its `editable_packages/` contents may be rebuilt or removed and should normally be excluded from version control. The optional `<project-root>/packages/` directory contains regular Houdini Packages. Its contents can still be managed manually, or packages can be installed and removed with `venv > Manage Regular Packages`.
+
+On Windows, **Save current $JOB in launcher** in `venv > Init Project` is enabled by default. When **Write launcher** is selected, Init Project saves the current Houdini `$JOB` in `houdini.bat` if it has a value. To update an existing launcher, select **Write launcher**, run the selected actions, and confirm the overwrite. Clear **Save current $JOB in launcher** to regenerate the BAT without a `$JOB` assignment.
 
 ### Managing regular Houdini Packages
 

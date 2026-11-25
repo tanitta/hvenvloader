@@ -110,7 +110,9 @@ launcher に渡した引数は順序を保って Houdini に渡します。例: 
 
 shelf tool を使わない場合は、適切な launcher (`houdini.bat` または `houdini.sh`) を project root に手動でコピーし、自分の環境に合わせて Houdini executable path と `HOUDINI_USER_PREF_DIR` の値を編集してください。
 
-launcher 実行時の project root は、常に launcher 自身が置かれている directory です。shelf tool は UI の project root 初期値としてのみ `$JOB` を使います。`.hvenvloader/` directory は hvenvloader が管理する生成物専用であり、その `editable_packages/` の内容は再生成または削除されることがあるため、通常は version control の対象外にしてください。任意の `<project-root>/packages/` directory には通常の Houdini Package を配置します。従来どおり手動で管理することも、`venv > Manage Regular Packages` で導入・削除することもできます。
+launcher 実行時の project root は、常に launcher 自身が置かれている directory です。shelf tool は UI の project root の初期値に `$JOB` を使います。`.hvenvloader/` directory は hvenvloader が管理する生成物専用であり、その `editable_packages/` の内容は再生成または削除されることがあるため、通常は version control の対象外にしてください。任意の `<project-root>/packages/` directory には通常の Houdini Package を配置します。従来どおり手動で管理することも、`venv > Manage Regular Packages` で導入・削除することもできます。
+
+Windows の `venv > Init Project` では、**Save current $JOB in launcher** が初期状態でオンです。**Write launcher** を選んで実行すると、Houdini で `$JOB` に値が設定されている場合に `houdini.bat` へ保存します。既存の BAT を更新するには、**Write launcher** を選び直して実行し、上書きを承認します。**Save current $JOB in launcher** をオフにすると、`$JOB` の設定行を含めずに再生成できます。
 
 ### 通常の Houdini Package の管理
 

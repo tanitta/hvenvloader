@@ -164,7 +164,32 @@ def launcher_template_path(hvenvloader_root, name):
     return root / name
 
 
-def generate_launcher(root_path):
+def _windows_job_preamble(job):
+    if '"' in job or any(ord(character) < 32 for character in job):
+        raise ValueError("$JOB contains characters that cannot be written as a Windows path.")
+
+    preamble = "@setlocal EnableExtensions DisableDelayedExpansion\n"
+    assignment = '@set "JOB={}"\n'.format(job.replace("%", "%%"))
+    if job.isascii():
+        return preamble + assignment
+
+    # cmd reads batch lines in the active code page. Switch only for the UTF-8 value.
+    chcp = r'"%SystemRoot%\System32\chcp.com"'
+    return (
+        preamble
+        + '@set "HVENVLOADER_JOB_CODE_PAGE="\n'
+        + (
+            f'''@for /f "tokens=2 delims=:" %%C in ('{chcp}') '''
+            'do @set "HVENVLOADER_JOB_CODE_PAGE=%%C"\n'
+        )
+        + f"@{chcp} 65001 >nul\n"
+        + assignment
+        + f"@if defined HVENVLOADER_JOB_CODE_PAGE @{chcp} %HVENVLOADER_JOB_CODE_PAGE% >nul\n"
+        + '@set "HVENVLOADER_JOB_CODE_PAGE="\n'
+    )
+
+
+def generate_launcher(root_path, *, include_job=False):
     root_path = Path(root_path)
     current_launcher_name = launcher_name()
 
@@ -172,8 +197,14 @@ def generate_launcher(root_path):
     template_path = launcher_template_path(hvenvloader_root, current_launcher_name)
     text = template_path.read_text(encoding="utf-8")
     text = text.replace("@HOUDINI_EXE@", sys.executable)
-    text = text.replace("@HOUDINI_USER_PREF_DIR@", _hou().getenv("HOUDINI_USER_PREF_DIR") or "")
+    hou = _hou()
+    text = text.replace("@HOUDINI_USER_PREF_DIR@", hou.getenv("HOUDINI_USER_PREF_DIR") or "")
     text = text.replace("@HVENVLOADER@", str(hvenvloader_root))
+
+    if include_job and current_launcher_name == "houdini.bat":
+        job = hou.getenv("JOB")
+        if job:
+            text = _windows_job_preamble(job) + text
 
     output_launcher_path = root_path / current_launcher_name
     newline = "\r\n" if current_launcher_name == "houdini.bat" else "\n"
@@ -635,6 +666,16 @@ def init_project_tool():
             self.launcher_status = QtWidgets.QLabel()
             actions_layout.addWidget(self.launcher_check, 4, 0)
             actions_layout.addWidget(self.launcher_status, 4, 1)
+
+            self.include_job_check = QtWidgets.QCheckBox("Save current $JOB in launcher")
+            self.include_job_check.setChecked(True)
+            self.include_job_check.setEnabled(False)
+            self.include_job_check.setToolTip(
+                "Write the current Houdini session's $JOB to houdini.bat when it is set."
+            )
+            self.launcher_check.toggled.connect(self.include_job_check.setEnabled)
+            actions_layout.addWidget(self.include_job_check, 5, 0, 1, 2)
+            self.include_job_check.setVisible(launcher_name() == "houdini.bat")
             actions_layout.setColumnStretch(1, 1)
             layout.addWidget(actions_group)
 
@@ -767,7 +808,9 @@ def init_project_tool():
                     self._refresh()
                     return
                 if write_launcher:
-                    written_launcher_path = generate_launcher(root_path)
+                    written_launcher_path = generate_launcher(
+                        root_path, include_job=self.include_job_check.isChecked()
+                    )
                     self._append_output("Wrote launcher: {}\n".format(written_launcher_path))
             except Exception as exc:
                 self._append_output(str(exc))

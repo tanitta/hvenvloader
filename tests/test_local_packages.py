@@ -87,6 +87,25 @@ class LocalPackageManagementTest(unittest.TestCase):
             tools._local_package_state_path(self.project_root).exists()
         )
 
+    @unittest.skipUnless(os.name == "nt", "Windows case-insensitive path lookup")
+    def test_copy_cannot_alias_none_mode_or_hide_a_legacy_duplicate(self):
+        result = tools.install_local_houdini_package(
+            self.project_root, self.source_dir, self.source_json, directory_mode="copy"
+        )
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            tools.install_local_houdini_package(
+                self.project_root, self.source_dir, self.source_json,
+                package_name="somepackage", directory_mode="none", replace=True
+            )
+        state = tools._read_local_package_state(self.project_root)
+        self.assertEqual(list(state["packages"]), ["SomePackage"])
+        state["packages"]["somepackage"] = {"directory_mode": "none"}
+        tools._write_local_package_state(self.project_root, state)
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            tools.remove_local_houdini_package(self.project_root, "SomePackage", force=True)
+        self.assertTrue(result["package_dir"].is_dir())
+        self.assertTrue(result["package_json"].is_file())
+
     def test_none_mode_uses_and_preserves_existing_directory(self):
         installed_dir = self.project_root / "packages" / "SomePackage"
         installed_dir.mkdir(parents=True)

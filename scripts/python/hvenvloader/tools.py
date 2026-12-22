@@ -1406,6 +1406,18 @@ def _local_package_paths(project_root, package_name):
     }
 
 
+def _managed_package_record(state, name):
+    # Windows resolves Widget and widget to one destination. Never let a second
+    # spelling bypass the checks on an existing record, including legacy data.
+    for other in state["packages"]:
+        if name != other and Path(name) == Path(other):
+            raise ValueError(
+                "Package name {!r} conflicts with managed name {!r}. "
+                "Use the recorded spelling and check for duplicate entries.".format(name, other)
+            )
+    return state["packages"].get(name)
+
+
 def _check_managed_package_parent(packages_dir, record):
     # Normal project directories can be moved as a unit. For a shared packages
     # junction, only the target selected at installation time is managed.
@@ -1505,7 +1517,7 @@ def local_package_status(project_root, package_name, source_dir=None, package_js
     package_dir = paths["package_dir"]
     installed_json = paths["package_json"]
     state = _read_local_package_state(project_root)
-    record = state["packages"].get(package_name)
+    record = _managed_package_record(state, package_dir.name)
 
     if not os.path.lexists(package_dir):
         directory_state = "missing"
@@ -1595,8 +1607,9 @@ def install_local_houdini_package(
         raise ValueError("The original package JSON cannot also be the managed copy.")
 
     state = _read_local_package_state(project_root)
-    if package_name in state["packages"]:
-        _check_managed_package_parent(packages_dir, state["packages"][package_name])
+    record = _managed_package_record(state, package_name)
+    if record is not None:
+        _check_managed_package_parent(packages_dir, record)
 
     if directory_mode in ("junction", "copy"):
         # Resolve the parent only: replacing an existing junction removes the
@@ -1676,7 +1689,7 @@ def remove_local_houdini_package(project_root, package_name, force=False):
     package_name = _validate_local_package_name(package_name)
     paths = _local_package_paths(project_root, package_name)
     state = _read_local_package_state(project_root)
-    record = state["packages"].get(package_name)
+    record = _managed_package_record(state, package_name)
     if record is None:
         raise ValueError(
             "Package is not recorded as managed by hvenvloader: {}".format(package_name)

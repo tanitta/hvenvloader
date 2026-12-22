@@ -90,7 +90,7 @@ def _top_level_packages(dist_info_path):
     packages = []
     for line in _read_text(top_level_path).splitlines():
         line = line.strip()
-        if line:
+        if line.isidentifier():
             packages.append(line)
     return packages
 
@@ -203,10 +203,14 @@ def _sync_regular_packages(site):
         if data != installed:
             changes[path] = data
 
-    if current != previous:
-        changes[site / REGULAR_STATE_NAME] = (
-            json.dumps(current, sort_keys=True).encode("utf-8") if current else None
-        )
+    if current != previous or changes:
+        _update_regular_files(site, changes, current)
+
+
+def _update_regular_files(site, changes, state):
+    changes[site / REGULAR_STATE_NAME] = (
+        json.dumps(state, sort_keys=True).encode("utf-8") if state else None
+    )
     _update_files(site, changes)
 
 

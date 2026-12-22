@@ -3,7 +3,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 
@@ -352,6 +352,30 @@ class PackageSyncTest(unittest.TestCase):
         self.assertFalse((self.editable_package_path / package_dir.name).exists())
         self.assertFalse(self.editable_package_path.exists())
         self.assertTrue(any("Removed empty editable NVHP overlay" in m for m in messages))
+
+    def test_shelf_unloads_only_after_success_and_actual_removal(self):
+        site = self.site_packages_path
+        package = site / "SomePackage"
+        package.mkdir()
+        (package / "hpackage.json").write_text("{}")
+        package_sync.sync_houdini_package_jsons(site)
+        target = site / "SomePackage.json"
+        with patch.object(tools, "_hou") as hou:
+            for code in (1, 0):
+                run = Mock(return_value=Mock(returncode=code))
+                tools.remove_uv_package(self.root_path, "SomePackage", run)
+                run.assert_called_once_with(["remove", "SomePackage"])
+                hou.return_value.ui.unloadPackage.assert_not_called()
+                self.assertTrue(target.exists())
+
+            def remove(args):
+                shutil.rmtree(package)
+                return Mock(returncode=0)
+
+            tools.remove_uv_package(self.root_path, "SomePackage", remove)
+            hou.return_value.ui.unloadPackage.assert_called_once_with(str(target))
+            self.assertFalse(target.exists())
+            self.assertFalse((site / package_sync.REGULAR_STATE_NAME).exists())
 
 
 class LauncherTemplateTest(unittest.TestCase):

@@ -12,8 +12,8 @@ import sys
 import tempfile
 import uuid
 from pathlib import Path
-from urllib.parse import unquote, urlparse
 
+from . import package_sync
 from .launcher import launcher_name, launcher_path, launcher_template_path, write_launcher
 from .project import check_venv, python_version_tag, uv_init_args, uv_sync_args
 
@@ -304,51 +304,6 @@ def _dist_info_matches(dist_info_path, package_name):
     return _normalize_distribution_name(dist_name) == package_key
 
 
-def _top_level_packages(dist_info_path):
-    top_level_path = dist_info_path / "top_level.txt"
-    if not top_level_path.is_file():
-        return []
-
-    packages = []
-    for line in top_level_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if line:
-            packages.append(line)
-    return packages
-
-
-def _path_from_file_url(url):
-    parsed = urlparse(url)
-    if parsed.scheme != "file":
-        return None
-
-    path = unquote(parsed.path)
-    if re.match(r"^/[A-Za-z]:/", path):
-        path = path[1:]
-    if parsed.netloc:
-        path = "//{}/{}".format(parsed.netloc, path.lstrip("/"))
-    return Path(path)
-
-
-def _editable_direct_url_path(dist_info_path):
-    direct_url_path = dist_info_path / "direct_url.json"
-    if not direct_url_path.is_file():
-        return None
-
-    try:
-        data = json.loads(direct_url_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-
-    if not data.get("dir_info", {}).get("editable"):
-        return None
-
-    url = data.get("url")
-    if not url:
-        return None
-    return _path_from_file_url(url)
-
-
 def _candidate_houdini_package_dirs(site_packages_path, package_name):
     package_key = _normalize_distribution_name(package_name)
     package_dirs = set()
@@ -357,14 +312,9 @@ def _candidate_houdini_package_dirs(site_packages_path, package_name):
         if not _dist_info_matches(dist_info_path, package_name):
             continue
 
-        for top_level in _top_level_packages(dist_info_path):
+        for top_level in package_sync._top_level_packages(dist_info_path):
             package_dirs.add(site_packages_path / top_level)
-
-        direct_url_root = _editable_direct_url_path(dist_info_path)
-        if direct_url_root:
-            for top_level in _top_level_packages(dist_info_path):
-                package_dirs.add(direct_url_root / "src" / top_level)
-                package_dirs.add(direct_url_root / top_level)
+        package_dirs.update(package_sync._editable_package_dirs(dist_info_path))
 
     for child in site_packages_path.iterdir():
         if child.is_dir() and _normalize_distribution_name(child.name) == package_key:
@@ -506,8 +456,27 @@ def _houdini_package_entries_for_package(root_path, package_requirement):
     return entries
 
 
+def remove_uv_package(root_path, package_requirement, run):
+    # uv removes the distribution metadata we need to identify the copied JSON.
+    entries = _houdini_package_entries_for_package(root_path, package_requirement)
+    result = run(["remove", package_requirement])
+    if result is None or result.returncode != 0 or not entries:
+        return []
+    # uv may retain the distribution as a transitive dependency.
+    remaining = {
+        entry["copied_json_path"]
+        for entry in _houdini_package_entries_for_package(root_path, package_requirement)
+    }
+    removed = [item for item in entries if item["copied_json_path"] not in remaining]
+    return _unload_generated_entries(root_path, removed)
+
+
 def unload_houdini_packages_for_removed_package(root_path, package_requirement):
     entries = _houdini_package_entries_for_package(root_path, package_requirement)
+    return _unload_generated_entries(root_path, entries)
+
+
+def _unload_generated_entries(root_path, entries):
     if not entries:
         return []
 
@@ -527,9 +496,25 @@ def unload_houdini_packages_for_removed_package(root_path, package_requirement):
             )
             continue
 
+        if link_path is None:
+            state = package_sync._regular_state(site_packages_path)
+            if state.get(copied_json_path.name) != _file_sha256(copied_json_path):
+                messages.append("Keeping unmanaged or modified package JSON: {}".format(copied_json_path))
+                continue
+        elif (
+            _is_directory_link(link_path.parent) or not _is_directory_link(link_path)
+            or link_path.resolve() != package_dir.resolve()
+        ):
+            messages.append("Keeping unrecognized package overlay: {}".format(copied_json_path))
+            continue
+
         hou.ui.unloadPackage(str(copied_json_path))
         messages.append("Unloaded NVHP: {}".format(copied_json_path))
-        copied_json_path.unlink()
+        if link_path is None:
+            del state[copied_json_path.name]
+            package_sync._update_regular_files(site_packages_path, {copied_json_path: None}, state)
+        else:
+            copied_json_path.unlink()
         messages.append("Removed copied NVHP JSON: {}".format(copied_json_path))
         if _remove_generated_package_link(link_path, package_dir):
             messages.append("Removed editable NVHP link: {}".format(link_path))
@@ -2175,22 +2160,18 @@ def uv_tool():
                 QtWidgets.QMessageBox.warning(self, "uv", "Installed package name is required.")
                 return
             try:
-                messages = unload_houdini_packages_for_removed_package(
-                    self._project_root(),
-                    package,
-                )
+                messages = remove_uv_package(self._project_root(), package, self._run)
             except Exception as exc:
-                self._append_output("Failed to unload NVHP before uv remove: {}".format(exc))
+                self._append_output("Failed to reconcile NVHPs for uv remove: {}".format(exc))
                 QtWidgets.QMessageBox.critical(
                     self,
                     "uv remove",
-                    "Failed to unload NVHP before uv remove.\n\n{}".format(exc),
+                    "Failed to reconcile NVHPs for uv remove.\n\n{}".format(exc),
                 )
                 return
 
             for message in messages:
                 self._append_output(message)
-            self._run(["remove", package])
 
         def _write_launcher(self):
             try:

@@ -1,11 +1,13 @@
+import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/python"))
-from hvenvloader import cli
+from hvenvloader import cli, project, tools
 
 
 class InitTests(unittest.TestCase):
@@ -30,3 +32,38 @@ class InitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             self.assertEqual(cli.main(["init", root, "--no-init", "--no-sync", "--no-launcher"]), 2)
             self.assertEqual(list(Path(root).iterdir()), [])
+
+    @unittest.skipUnless(shutil.which("uv"), "requires uv")
+    def test_nested_init_and_workspace_sync_use_local_python(self):
+        version = project.python_version_tag()
+        for workspace in (False, True):
+            with self.subTest(workspace=workspace), tempfile.TemporaryDirectory() as directory:
+                parent = Path(directory)
+                child = parent / "child"
+                child.mkdir()
+                contents = '[project]\nname="parent"\nversion="1"\nrequires-python=">=3.11"\n'
+                if workspace:
+                    contents += '[tool.uv.workspace]\nmembers=["child"]\n'
+                config = parent / "pyproject.toml"
+                config.write_text(contents)
+                with patch.dict(os.environ, UV_OFFLINE="1", UV_PYTHON_DOWNLOADS="never",
+                                UV_PROJECT_ENVIRONMENT=str(parent / ".other")):
+                    code = cli.main(["init", str(child), "--no-package", "--no-launcher", "--python", version])
+                self.assertEqual(code, 0)
+                self.assertEqual(config.read_text(), contents)
+                self.assertFalse((parent / ".venv").exists())
+                self.assertFalse((parent / ".other").exists())
+                self.assertEqual(project.check_venv(child), version)
+
+    def test_sync_rejects_missing_or_incompatible_environment(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(tools.subprocess, "run") as run:
+            root = Path(directory)
+            run.return_value.returncode = 0
+            with self.assertRaisesRegex(ValueError, "uv sync"):
+                tools.run_uv(["sync"], root)
+            python = root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+            python.parent.mkdir(parents=True)
+            python.touch()
+            (root / ".venv/pyvenv.cfg").write_text("version = 3.11.1\n")
+            with self.assertRaisesRegex(ValueError, "expected 3.13"):
+                tools.run_uv(project.uv_sync_args("3.13"), root)

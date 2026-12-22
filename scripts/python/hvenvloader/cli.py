@@ -12,6 +12,7 @@ import argparse
 import os
 import sys
 
+from .project import python_version_tag, uv_init_args, uv_sync_args
 from .tools import (
     DEFAULT_HOUDINI_SUBDIRS,
     _format_command,
@@ -21,7 +22,6 @@ from .tools import (
     create_houdini_package,
     export_nvhp,
     launcher_path,
-    python_version_tag,
     run_uv,
 )
 
@@ -68,14 +68,17 @@ def generate_launcher_cli(root_path, hvenvloader_root=None):
     return output_path
 
 
-def _run_uv_cli(args, cwd):
+def _run_uv_cli(args, cwd, *, managed=True):
     """Run uv, stream its output, and return the exit code."""
     print("$ uv {}".format(_format_command(args)))
     try:
-        result = run_uv(args, cwd)
+        result = run_uv(args, cwd, managed=managed)
     except FileNotFoundError as exc:
         print("error: {}".format(exc), file=sys.stderr)
         return 127
+    except (OSError, ValueError) as exc:
+        print("error: {}".format(exc), file=sys.stderr)
+        return 1
 
     output = (result.stdout or "") + (result.stderr or "")
     if output.strip():
@@ -111,16 +114,7 @@ def _cmd_init(args):
     if root_path is None:
         return 1
 
-    if args.python:
-        version = args.python.lstrip(">=^~<")
-    else:
-        version = python_version_tag()
-    init_args = ["init"]
-    if args.no_package:
-        init_args.append("--no-package")
-    else:
-        init_args.extend(["--package", "--build-backend", "setuptools"])
-    init_args.extend(["-p", version])
+    version = args.python or (python_version_tag() if args.init else None)
 
     pyproject_path = root_path / "pyproject.toml"
     if args.init:
@@ -130,7 +124,7 @@ def _cmd_init(args):
                 file=sys.stderr,
             )
             return 1
-        exit_code = _run_uv_cli(init_args, root_path)
+        exit_code = _run_uv_cli(uv_init_args(not args.no_package, version), root_path)
         if exit_code != 0:
             return exit_code
 
@@ -141,7 +135,7 @@ def _cmd_init(args):
                 file=sys.stderr,
             )
             return 1
-        exit_code = _run_uv_cli(["sync"], root_path)
+        exit_code = _run_uv_cli(uv_sync_args(version), root_path)
         if exit_code != 0:
             return exit_code
 
@@ -221,7 +215,7 @@ def _cmd_uv(args):
     if not args.uv_args:
         print("error: pass a uv command, for example: hvenv uv sync", file=sys.stderr)
         return 2
-    return _run_uv_cli(args.uv_args, root_path)
+    return _run_uv_cli(args.uv_args, root_path, managed=False)
 
 
 def _default_subdirs_text():

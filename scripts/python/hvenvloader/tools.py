@@ -14,6 +14,8 @@ import uuid
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from .project import check_venv, python_version_tag, uv_init_args, uv_sync_args
+
 
 DEFAULT_HOUDINI_SUBDIRS = (
     "otls",
@@ -130,20 +132,6 @@ def _hvenvloader_root():
     if not package_path:
         raise RuntimeError("HVENVLOADER is not set.")
     return Path(hou.text.expandString(package_path))
-
-
-def python_version_tag():
-    return "{}.{}".format(sys.version_info.major, sys.version_info.minor)
-
-
-def uv_init_args(install_project=True):
-    args = ["init"]
-    if install_project:
-        args.extend(["--package", "--build-backend", "setuptools"])
-    else:
-        args.append("--no-package")
-    args.extend(["-p", python_version_tag()])
-    return args
 
 
 def launcher_name():
@@ -275,14 +263,22 @@ def _decode_completed_process_output(result):
     return result
 
 
-def run_uv(args, cwd):
+def run_uv(args, cwd, *, managed=True):
+    env = _uv_subprocess_env()
+    if managed:
+        env.pop("UV_PROJECT", None)
+        # uv otherwise resolves a relative .venv against the workspace root.
+        env["UV_PROJECT_ENVIRONMENT"] = str(Path(cwd).resolve() / ".venv")
     result = subprocess.run(
         ["uv"] + list(args),
         cwd=str(cwd),
-        env=_uv_subprocess_env(),
+        env=env,
         capture_output=True,
         check=False,
     )
+    if managed and args[0] == "sync" and result.returncode == 0:
+        version = args[args.index("--python") + 1] if "--python" in args else None
+        check_venv(cwd, version)
     return _decode_completed_process_output(result)
 
 
@@ -607,7 +603,7 @@ def unload_houdini_packages_for_removed_package(root_path, package_requirement):
 
 def init_python_project(root_path, install_project=True):
     run_uv_checked(uv_init_args(install_project), root_path)
-    run_uv_checked(["sync"], root_path)
+    run_uv_checked(uv_sync_args(python_version_tag()), root_path)
 
 
 def init_project_tool():
@@ -805,7 +801,7 @@ def init_project_tool():
                 ):
                     self._refresh()
                     return
-                if run_sync and not self._run_uv(["sync"], root_path):
+                if run_sync and not self._run_uv(uv_sync_args(python_version_tag()), root_path):
                     self._refresh()
                     return
                 if write_launcher:
@@ -2112,7 +2108,7 @@ def uv_tool():
             project_layout.addWidget(self.install_project_check, 0, 0, 1, 2)
             project_actions = [
                 ("Create project (uv init)", self._init),
-                ("Sync venv (uv sync)", lambda: self._run(["sync"])),
+                ("Sync venv (uv sync)", lambda: self._run(uv_sync_args(python_version_tag()))),
                 ("Update lockfile (uv lock)", lambda: self._run(["lock"])),
                 ("Show dependency tree (uv tree)", lambda: self._run(["tree"])),
                 ("Write Houdini launcher", self._write_launcher),

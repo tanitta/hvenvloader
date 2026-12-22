@@ -1334,6 +1334,8 @@ def _local_package_state_path(project_root):
 
 def _read_local_package_state(project_root):
     state_path = _local_package_state_path(project_root)
+    if _is_directory_link(state_path.parent) or _is_directory_link(state_path):
+        raise ValueError("Refusing to use linked local package records: {}".format(state_path))
     if not state_path.is_file():
         return {"version": 1, "packages": {}}
 
@@ -1393,6 +1395,15 @@ def _local_package_paths(project_root, package_name):
         "package_dir": packages_dir / package_name,
         "package_json": packages_dir / "{}.json".format(package_name),
     }
+
+
+def _check_managed_package_parent(packages_dir, record):
+    # Normal project directories can be moved as a unit. For a shared packages
+    # junction, only the target selected at installation time is managed.
+    target = record.get("packages_link_target")
+    expected = Path(target) if target else packages_dir.parent.resolve() / packages_dir.name
+    if packages_dir.resolve() != expected:
+        raise ValueError("Managed package directory changed location: {}".format(packages_dir))
 
 
 def _is_directory_link(path):
@@ -1571,6 +1582,12 @@ def install_local_houdini_package(
         destination_json.exists() and not destination_json.is_file()
     ):
         raise ValueError("Package JSON destination must be a regular file.")
+    if package_json.resolve() == destination_json.resolve():
+        raise ValueError("The original package JSON cannot also be the managed copy.")
+
+    state = _read_local_package_state(project_root)
+    if package_name in state["packages"]:
+        _check_managed_package_parent(packages_dir, state["packages"][package_name])
 
     if directory_mode in ("junction", "copy"):
         # Resolve the parent only: replacing an existing junction removes the
@@ -1615,7 +1632,6 @@ def install_local_houdini_package(
             )
         )
 
-    state = _read_local_package_state(project_root)
     with tempfile.TemporaryDirectory(dir=packages_dir, prefix=".install-") as staging:
         replacements = []
         if directory_mode in ("junction", "copy") and not same_junction:
@@ -1636,6 +1652,8 @@ def install_local_houdini_package(
             "source_json": str(package_json.resolve()),
             "json_sha256": _file_sha256(staged_json),
         }
+        if _is_directory_link(packages_dir):
+            state["packages"][package_name]["packages_link_target"] = str(packages_dir.resolve())
         _publish_staged_paths(replacements, lambda: _write_local_package_state(project_root, state))
 
     return {
@@ -1657,6 +1675,11 @@ def remove_local_houdini_package(project_root, package_name, force=False):
 
     package_dir = paths["package_dir"]
     package_json = paths["package_json"]
+    _check_managed_package_parent(paths["packages_dir"], record)
+    if _is_directory_link(package_json) or (package_json.exists() and not package_json.is_file()):
+        raise ValueError("Managed package JSON must be a regular file: {}".format(package_json))
+    if record.get("source_json") and Path(record["source_json"]) == package_json.resolve():
+        raise ValueError("Refusing to delete the original package JSON: {}".format(package_json))
     mode = record.get("directory_mode")
     if package_json.is_file() and not force:
         installed_hash = _file_sha256(package_json)

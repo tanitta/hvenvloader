@@ -182,6 +182,42 @@ class LocalPackageManagementTest(unittest.TestCase):
         self.assertEqual(installed["package_json"].read_text(), self.package_json_text)
         self.assertTrue(self.source_dir.is_dir())
 
+    def test_package_parent_redirect_cannot_delete_originals(self):
+        source_json = self.source_dir.parent / self.source_json.name
+        self.source_json.rename(source_json)
+        installed = tools.install_local_houdini_package(
+            self.project_root, self.source_dir, source_json, directory_mode="copy"
+        )
+        packages = installed["packages_dir"]
+        packages.rename(packages.with_name("old"))
+        tools._create_directory_junction(self.source_dir.parent, packages)
+        with self.assertRaisesRegex(ValueError, "changed location"):
+            tools.remove_local_houdini_package(self.project_root, "SomePackage", force=True)
+        self.assertTrue(self.source_dir.is_dir())
+        self.assertTrue(source_json.is_file())
+
+    def test_intentionally_linked_packages_directory_is_supported(self):
+        shared = self.project_root.parent / "shared"
+        shared.mkdir()
+        tools._create_directory_junction(shared, self.project_root / "packages")
+        tools.install_local_houdini_package(
+            self.project_root, self.source_dir, self.source_json, directory_mode="copy"
+        )
+        self.assertTrue((shared / "SomePackage.json").is_file())
+        tools.remove_local_houdini_package(self.project_root, "SomePackage")
+        self.assertEqual(list(shared.iterdir()), [])
+        self.assertTrue(self.source_json.is_file())
+
+    def test_existing_source_json_cannot_be_claimed_as_a_copy(self):
+        packages = self.project_root / "packages"
+        packages.mkdir()
+        original = packages / "SomePackage.json"
+        self.source_json.rename(original)
+        with self.assertRaisesRegex(ValueError, "original package JSON"):
+            tools.install_local_houdini_package(self.project_root, self.source_dir, original, replace=True)
+        self.assertTrue(original.is_file())
+        self.assertFalse(tools._local_package_state_path(self.project_root).exists())
+
     def test_moved_source_leaves_a_removable_managed_link(self):
         result = tools.install_local_houdini_package(
             self.project_root, self.source_dir, self.source_json

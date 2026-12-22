@@ -196,7 +196,7 @@ def _cmd_nvhp_create(args):
 def _cmd_nvhp_export(args):
     try:
         result = export_nvhp(args.package_dir, args.export_dir, overwrite=args.force)
-    except (ValueError, FileExistsError) as exc:
+    except (ValueError, OSError) as exc:
         print("error: {}".format(exc), file=sys.stderr)
         return 1
 

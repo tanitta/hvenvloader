@@ -9,6 +9,7 @@ import shlex
 import stat
 import subprocess
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -1162,17 +1163,7 @@ def create_houdini_package_tool():
     _exec_dialog(Dialog(_dialog_parent()))
 
 
-def _copy_export_path(source_path, destination_path, overwrite):
-    source_path = Path(source_path)
-    destination_path = Path(destination_path)
-    if destination_path.exists() or destination_path.is_symlink():
-        if not overwrite:
-            raise FileExistsError("{} already exists.".format(destination_path))
-        if destination_path.is_dir() and not destination_path.is_symlink():
-            shutil.rmtree(str(destination_path))
-        else:
-            destination_path.unlink()
-
+def _copy_export_path(source_path, destination_path):
     destination_path.parent.mkdir(parents=True, exist_ok=True)
     if source_path.is_dir():
         shutil.copytree(
@@ -1205,12 +1196,37 @@ def _copy_python_sources_for_export(source_root, destination_root):
             continue
         if relative_path.parts and relative_path.parts[0] in VANILLA_HOUDINI_PACKAGE_DIRS:
             continue
-        _copy_export_path(source_path, destination_root / relative_path, overwrite=True)
+        _copy_export_path(source_path, destination_root / relative_path)
+
+
+def _publish_staged_paths(replacements):
+    """Move finished files into place, keeping backups until the whole set succeeds."""
+    backups = []
+    installed = []
+    try:
+        for staged, destination in replacements:
+            if os.path.lexists(destination):
+                backup = destination.with_name(".{}.{}.backup".format(destination.name, uuid.uuid4().hex))
+                destination.rename(backup)
+                backups.append((backup, destination))
+            staged.rename(destination)
+            installed.append((staged, destination))
+    except Exception:
+        # Backups are outside the temporary directory, even if rollback itself fails.
+        for staged, destination in reversed(installed):
+            destination.rename(staged)
+        for backup, destination in reversed(backups):
+            backup.rename(destination)
+        raise
+    for backup, _ in backups:
+        _remove_local_package_path(backup)
 
 
 def export_nvhp(package_dir, export_dir, overwrite=False):
-    package_dir = Path(package_dir)
-    export_dir = Path(export_dir)
+    if not package_dir or not export_dir:
+        raise ValueError("Both the NVHP package and export directories are required.")
+    package_dir = Path(package_dir).resolve()
+    export_dir = Path(export_dir).resolve()
     if not package_dir.is_dir():
         raise ValueError("NVHP package directory does not exist: {}".format(package_dir))
     if not (package_dir / "hpackage.json").is_file():
@@ -1219,6 +1235,8 @@ def export_nvhp(package_dir, export_dir, overwrite=False):
         raise ValueError("NVHP package directory must contain __init__.py: {}".format(package_dir))
 
     package_name = package_dir.name
+    if not package_name:
+        raise ValueError("The filesystem root cannot be an NVHP package.")
     conflicts = _export_reserved_name_conflicts(package_dir)
     if conflicts:
         raise ValueError(
@@ -1234,45 +1252,45 @@ def export_nvhp(package_dir, export_dir, overwrite=False):
             )
         )
 
-    if _is_relative_to(export_dir, package_dir):
+    if export_dir.is_relative_to(package_dir):
         raise ValueError("Export directory must not be inside the source package directory.")
 
     exported_package_dir = export_dir / package_name
-    if exported_package_dir.resolve() == package_dir.resolve():
-        raise ValueError("Export package directory would overwrite the source package directory.")
-
     exported_json_path = export_dir / "{}.json".format(package_name)
-    if not overwrite:
-        if exported_json_path.exists():
-            raise FileExistsError("{} already exists.".format(exported_json_path))
-        if exported_package_dir.exists() or exported_package_dir.is_symlink():
-            raise FileExistsError("{} already exists.".format(exported_package_dir))
+    python_subdir = Path("scripts") / "python" / package_name
+    for target in (exported_package_dir, exported_json_path):
+        if _is_directory_link(target) or package_dir.is_relative_to(target):
+            raise ValueError("Unsafe export destination: {}".format(target))
+        if target.exists() and not overwrite:
+            raise FileExistsError("{} already exists.".format(target))
+
+    if exported_package_dir.exists() or exported_json_path.exists():
+        if not (
+            exported_json_path.is_file()
+            and (exported_package_dir / python_subdir / "__init__.py").is_file()
+            and not (exported_package_dir / ".git").exists()
+        ):
+            raise ValueError("Refusing to overwrite an unrecognized export: {}".format(exported_package_dir))
 
     export_dir.mkdir(parents=True, exist_ok=True)
-    _copy_export_path(package_dir / "hpackage.json", exported_json_path, overwrite)
-
-    if exported_package_dir.exists() or exported_package_dir.is_symlink():
-        if not overwrite:
-            raise FileExistsError("{} already exists.".format(exported_package_dir))
-        if exported_package_dir.is_dir() and not exported_package_dir.is_symlink():
-            shutil.rmtree(str(exported_package_dir))
-        else:
-            exported_package_dir.unlink()
-    exported_package_dir.mkdir(parents=True, exist_ok=True)
-
-    python_package_dir = exported_package_dir / "scripts" / "python" / package_name
-    for child in package_dir.iterdir():
-        if child.name in ("hpackage.json", "__pycache__"):
-            continue
-        if child.name in VANILLA_HOUDINI_PACKAGE_DIRS:
-            _copy_export_path(child, exported_package_dir / child.name, overwrite=True)
-    _copy_python_sources_for_export(package_dir, python_package_dir)
+    with tempfile.TemporaryDirectory(dir=export_dir, prefix=".nvhp-") as staging:
+        staged_package = Path(staging) / package_name
+        staged_json = Path(staging) / exported_json_path.name
+        _copy_export_path(package_dir / "hpackage.json", staged_json)
+        for child in package_dir.iterdir():
+            if child.name in VANILLA_HOUDINI_PACKAGE_DIRS:
+                _copy_export_path(child, staged_package / child.name)
+        _copy_python_sources_for_export(package_dir, staged_package / python_subdir)
+        _publish_staged_paths([
+            (staged_package, exported_package_dir),
+            (staged_json, exported_json_path),
+        ])
 
     return {
         "export_dir": export_dir,
         "package_json": exported_json_path,
         "package_dir": exported_package_dir,
-        "python_package_dir": python_package_dir,
+        "python_package_dir": exported_package_dir / python_subdir,
     }
 
 
@@ -1347,8 +1365,9 @@ def export_nvhp_tool():
                 self.export_dir_edit.setText(selected)
 
         def _update_preview(self):
-            package_name = Path(self.package_dir_edit.text()).name
-            if not package_name:
+            source = self.package_dir_edit.text()
+            package_name = Path(source).resolve().name if source else ""
+            if not package_name or not self.export_dir_edit.text():
                 self.output_json_edit.clear()
                 self.output_folder_edit.clear()
                 return

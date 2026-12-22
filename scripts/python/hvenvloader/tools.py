@@ -1199,7 +1199,7 @@ def _copy_python_sources_for_export(source_root, destination_root):
         _copy_export_path(source_path, destination_root / relative_path)
 
 
-def _publish_staged_paths(replacements):
+def _publish_staged_paths(replacements, finalize=None):
     """Move finished files into place, keeping backups until the whole set succeeds."""
     backups = []
     installed = []
@@ -1211,6 +1211,8 @@ def _publish_staged_paths(replacements):
                 backups.append((backup, destination))
             staged.rename(destination)
             installed.append((staged, destination))
+        if finalize is not None:
+            finalize()
     except Exception:
         # Backups are outside the temporary directory, even if rollback itself fails.
         for staged, destination in reversed(installed):
@@ -1438,18 +1440,21 @@ def _write_local_package_state(project_root, state):
     temporary_path = state_path.with_name(
         ".{}.{}.tmp".format(state_path.name, uuid.uuid4().hex)
     )
-    temporary_path.write_text(
-        json.dumps(state, indent=4, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    os.replace(str(temporary_path), str(state_path))
+    try:
+        temporary_path.write_text(
+            json.dumps(state, indent=4, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(str(temporary_path), str(state_path))
+    finally:
+        temporary_path.unlink(missing_ok=True)
 
 
 def _validate_local_package_name(package_name):
     package_name = str(package_name).strip()
     if not package_name:
         raise ValueError("Package name is required.")
-    if package_name in (".", "..") or Path(package_name).name != package_name:
+    if package_name.endswith(".") or Path(package_name).name != package_name:
         raise ValueError("Package name must be a single directory name.")
     if any(character in package_name for character in '<>:"/\\|?*'):
         raise ValueError("Package name contains characters that are not valid on Windows.")
@@ -1622,37 +1627,6 @@ def _copy_local_package_tree(source_dir, destination_dir):
     )
 
 
-def _replace_local_package_directory(source_dir, destination_dir, directory_mode):
-    destination_dir = Path(destination_dir)
-    staging_path = destination_dir.with_name(
-        ".{}.{}.installing".format(destination_dir.name, uuid.uuid4().hex)
-    )
-    backup_path = destination_dir.with_name(
-        ".{}.{}.backup".format(destination_dir.name, uuid.uuid4().hex)
-    )
-
-    try:
-        if directory_mode == "junction":
-            _create_directory_junction(source_dir, staging_path)
-        else:
-            _copy_local_package_tree(source_dir, staging_path)
-
-        destination_exists = destination_dir.exists() or destination_dir.is_symlink()
-        if destination_exists:
-            destination_dir.rename(backup_path)
-        try:
-            staging_path.rename(destination_dir)
-        except Exception:
-            if destination_exists and backup_path.exists():
-                backup_path.rename(destination_dir)
-            raise
-        if destination_exists:
-            _remove_local_package_path(backup_path)
-    finally:
-        if staging_path.exists() or staging_path.is_symlink():
-            _remove_local_package_path(staging_path)
-
-
 def install_local_houdini_package(
     project_root,
     source_dir,
@@ -1680,19 +1654,20 @@ def install_local_houdini_package(
     destination_dir = paths["package_dir"]
     destination_json = paths["package_json"]
 
+    if _is_directory_link(destination_json) or (
+        destination_json.exists() and not destination_json.is_file()
+    ):
+        raise ValueError("Package JSON destination must be a regular file.")
+
     if directory_mode in ("junction", "copy"):
-        if _absolute_path_without_links(source_dir) == _absolute_path_without_links(
-            destination_dir
-        ):
-            raise ValueError(
-                "The package source is already in the project packages directory; use None mode."
-            )
-        if _is_relative_to_without_links(destination_dir, source_dir):
+        # Resolve the parent only: replacing an existing junction removes the
+        # link, not its target. Check both the input path and its real location.
+        destination = packages_dir.resolve() / package_name
+        if _is_relative_to_without_links(destination_dir, source_dir) or destination.is_relative_to(source_dir.resolve()):
             raise ValueError("Package destination must not be inside the source directory.")
-        if _is_relative_to_without_links(package_json, destination_dir):
-            raise ValueError(
-                "Package JSON cannot be read from a destination directory that will be replaced."
-            )
+        for source in (source_dir, package_json):
+            if _is_relative_to_without_links(source, destination_dir) or source.resolve().is_relative_to(destination):
+                raise ValueError("Package destination would replace its own source: {}".format(source))
 
     packages_dir.mkdir(parents=True, exist_ok=True)
     destination_exists = destination_dir.exists() or destination_dir.is_symlink()
@@ -1727,28 +1702,28 @@ def install_local_houdini_package(
             )
         )
 
-    if directory_mode in ("junction", "copy") and not same_junction:
-        _replace_local_package_directory(source_dir, destination_dir, directory_mode)
-
-    if not json_is_same:
-        temporary_json = destination_json.with_name(
-            ".{}.{}.installing".format(destination_json.name, uuid.uuid4().hex)
-        )
-        try:
-            shutil.copy2(str(package_json), str(temporary_json))
-            os.replace(str(temporary_json), str(destination_json))
-        finally:
-            if temporary_json.exists():
-                temporary_json.unlink()
-
     state = _read_local_package_state(project_root)
-    state["packages"][package_name] = {
-        "directory_mode": directory_mode,
-        "source_dir": str(source_dir.resolve()),
-        "source_json": str(package_json.resolve()),
-        "json_sha256": _file_sha256(destination_json),
-    }
-    _write_local_package_state(project_root, state)
+    with tempfile.TemporaryDirectory(dir=packages_dir, prefix=".install-") as staging:
+        replacements = []
+        if directory_mode in ("junction", "copy") and not same_junction:
+            staged_dir = Path(staging) / package_name
+            if directory_mode == "junction":
+                _create_directory_junction(source_dir, staged_dir)
+            else:
+                _copy_local_package_tree(source_dir, staged_dir)
+            replacements.append((staged_dir, destination_dir))
+        staged_json = destination_json
+        if not json_is_same:
+            staged_json = Path(staging) / destination_json.name
+            shutil.copy2(package_json, staged_json)
+            replacements.append((staged_json, destination_json))
+        state["packages"][package_name] = {
+            "directory_mode": directory_mode,
+            "source_dir": str(source_dir.resolve()),
+            "source_json": str(package_json.resolve()),
+            "json_sha256": _file_sha256(staged_json),
+        }
+        _publish_staged_paths(replacements, lambda: _write_local_package_state(project_root, state))
 
     return {
         **paths,

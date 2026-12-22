@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 MODULE_ROOT = Path(__file__).parents[1] / "scripts" / "python"
@@ -148,6 +149,38 @@ class LocalPackageManagementTest(unittest.TestCase):
         )
         self.assertTrue(installed_dir.is_dir())
         self.assertFalse(installed_json.exists())
+
+    def test_replace_cannot_delete_source_inside_destination_or_via_junction(self):
+        parent = self.project_root / "packages" / "SomePackage"
+        source = parent / "src"
+        source.mkdir(parents=True)
+        marker = source / "keep"
+        marker.touch()
+        alias = self.project_root / "alias"
+        tools._create_directory_junction(source, alias)
+        for directory in (source, alias):
+            for mode in ("junction", "copy"):
+                with self.subTest(directory=directory, mode=mode), self.assertRaises(ValueError):
+                    tools.install_local_houdini_package(
+                        self.project_root, directory, self.source_json, directory_mode=mode, replace=True
+                    )
+                self.assertTrue(marker.is_file())
+
+    def test_replace_rolls_back_directory_and_json_when_record_cannot_be_written(self):
+        marker = self.source_dir / "original"
+        marker.touch()
+        installed = tools.install_local_houdini_package(
+            self.project_root, self.source_dir, self.source_json, directory_mode="copy"
+        )
+        marker.unlink()
+        self.source_json.write_text("{}")
+        with patch.object(tools, "_write_local_package_state", side_effect=OSError), self.assertRaises(OSError):
+            tools.install_local_houdini_package(
+                self.project_root, self.source_dir, self.source_json, directory_mode="junction", replace=True
+            )
+        self.assertTrue((installed["package_dir"] / "original").is_file())
+        self.assertEqual(installed["package_json"].read_text(), self.package_json_text)
+        self.assertTrue(self.source_dir.is_dir())
 
     def test_junction_install_and_remove_preserves_source(self):
         result = tools.install_local_houdini_package(

@@ -23,10 +23,10 @@ If this skill was installed without the surrounding plugin repository, locate th
 
 - The project launcher and `.venv` belong together at the Houdini project root.
 - A launcher-mode start exposes the `.venv` Python packages and synchronizes NVHP package JSON files for Houdini discovery.
-- The non-launcher fallback adds project Python packages but does not provide full NVHP discovery. Do not present normal Houdini startup as equivalent to the generated launcher.
+- The Python 3.11 and 3.13 non-launcher fallback adds project Python packages but does not provide full NVHP discovery. Do not present normal Houdini startup as equivalent to the generated launcher.
 - An NVHP is a Python distribution whose import package contains both `__init__.py` and `hpackage.json`, normally under `src/<import-package>/`.
 - Houdini assets live below that same import package in standard directories such as `otls`, `scripts`, `toolbar`, `python_panels`, or `desktop` and must be included as Python package data.
-- Editable installs use distribution metadata and a generated `_hvenvloader_houdini_packages` overlay. Diagnose or regenerate that overlay; do not treat it as hand-maintained source.
+- Editable installs use distribution metadata and the generated `.hvenvloader/editable_packages/` overlay. Diagnose or regenerate that overlay; do not treat it as hand-maintained source.
 
 ## Choose the workflow
 
@@ -72,10 +72,10 @@ Prefer evidence from files and captured process output. Do not claim that Houdin
 
 The package ships a Houdini-free CLI: `python -m hvenvloader` (module under `scripts/python`). Commands:
 
-- `init [path]`: `uv init --package --build-backend setuptools` + `uv sync` + launcher write. Flags: `--init`, `--sync`, `--launcher` (each on by default for a new project), `--no-init`, `--no-sync`, `--no-launcher` (opt out), `--no-package`, `--python`, `--force`, `--hvenvloader`. Pass a single one (for example `--launcher`) to update only that part of an existing project. The launcher `@HOUDINI_EXE@` token is filled from `$HVENVLOADER_HOUDINI_EXE`, falling back to the current interpreter.
+- `init [path]`: `uv init --no-workspace --package --build-backend setuptools` + `uv sync` + launcher write. Flags: `--init`, `--sync`, `--launcher` (each on by default for a new project), `--no-init`, `--no-sync`, `--no-launcher` (opt out), `--no-package`, `--python`, `--force`, `--hvenvloader`. Pass a single one (for example `--launcher`) to update only that part of an existing project. Set `HVENVLOADER_HOUDINI_EXE` to an existing Houdini executable before generating a launcher. Use `--force` only when replacement is intended.
 - `nvhp create <name> [path]`: creates an NVHP project folder (same layout as the Create NVHP shelf tool). Flags: `--package-name`, `--env-var`, `--version`, `--description`, `--requires-python`, `--subdirs`, `--no-readme`, `--force`, `--sync`.
 - `nvhp export <package_dir> <export_dir>`: exports an NVHP to a vanilla Houdini Package layout. Flag: `--force`.
-- `launcher write [path]`: writes `houdini.bat` / `houdini.sh` from the user template when present, otherwise the bundled template (always overwrites the project launcher). Flag: `--hvenvloader`.
+- `launcher write [path]`: writes `houdini.bat` / `houdini.sh` from the user template when present, otherwise the bundled template and requires `--force` to overwrite a launcher. Use `--hvenvloader` to select the installation directory.
 - `uv [path] <uv args...>`: runs `uv` in the project directory and streams output.
 
 Prefer the CLI over the shelf tools when Houdini is not running (CI, script-based setup). It shares the same implementation functions as the shelf tools; do not duplicate that logic.

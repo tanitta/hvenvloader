@@ -39,7 +39,7 @@ hvenvloader は、Python プロジェクトのワークフローで Houdini を�
 
 1. Houdini project を作成または開き、`$JOB` を project root directory に設定します。
 2. `venv > Init Project` shelf tool を実行します。
-3. shelf tool は `$JOB` で `uv init --package --build-backend setuptools` と `uv sync` を実行して、install 可能な `src/` layout の project と `.venv` を作成し、project root に launcher を書き込みます。
+3. shelf tool は `$JOB` で `uv init --no-workspace --package --build-backend setuptools` と `uv sync` を実行して、install 可能な `src/` layout の project と `.venv` を作成し、project root に launcher を書き込みます。
    - Windows では `houdini.bat`
    - それ以外の platform では `houdini.sh`
 4. Houdini を閉じます。
@@ -53,7 +53,7 @@ hvenvloader は、Python プロジェクトのワークフローで Houdini を�
 
 ## Shelf Tools
 
-- `venv > Init Project` は `uv init --package --build-backend setuptools` で install 可能な setuptools package として project を初期化でき、`uv sync` を実行して project launcher を書き込みます。**Install this project into the venv** はデフォルトでオンです。オフにすると `uv init --no-package` を使用します。import package 名は project directory 名から `uv` が決定します。
+- `venv > Init Project` は `uv init --no-workspace --package --build-backend setuptools` で install 可能な setuptools package として project を初期化でき、`uv sync` を実行して project launcher を書き込みます。**Install this project into the venv** はデフォルトでオンです。オフにすると `uv init --no-workspace --no-package` を使用します。import package 名は project directory 名から `uv` が決定します。
 - `venv > Create NVHP` は、NVHP JSON と標準的な Houdini asset directory を含む Python package を作成する dialog を開きます。
 - `venv > Export NVHP` は、NVHP package directory を通常の Houdini Package layout に書き出す dialog を開きます。
 - `venv > Manage Regular Packages` は、NVHP ではない通常の Houdini Package を `<project-root>/packages` で管理します。package directory の junction（Windows 以外では symbolic link）作成、copy、または既存 directory の維持を選択でき、その隣に package JSON を配置します。
@@ -64,24 +64,38 @@ hvenvloader は、Python プロジェクトのワークフローで Houdini を�
 Houdini を起動せずにコマンドラインからも操作できます:
 
 ```bash
-python -m hvenvloader init /path/to/project             # uv init --package --build-backend setuptools + uv sync + ランチャー生成
-python -m hvenvloader init --launcher /path/to/project  # ランチャーの書き出しのみ（uv init/sync は行わない）
+python -m hvenvloader init /path/to/project             # uv init --no-workspace --package --build-backend setuptools + uv sync + ランチャー生成
+python -m hvenvloader init --launcher --force /path/to/project  # ランチャーの書き出しのみ（uv init/sync は行わない）
 python -m hvenvloader nvhp create MyPkg /parent/dir   # NVHP プロジェクトフォルダを作成
 python -m hvenvloader nvhp export /parent/dir/MyPkg/src/MyPkg /export/dir
 python -m hvenvloader launcher write /path/to/project
 python -m hvenvloader uv /path/to/project add numpy  # プロジェクトディレクトリで uv を実行
 ```
 
-`python -m hvenvloader` はパッケージが `PYTHONPATH` に入る必要があります（例: `PYTHONPATH=$HOUDINI_PACKAGE_PATH/hvenvloader/scripts/python`）、またはパッケージがインストール済みの Houdini セッションから実行します。`init` と `launcher write` は `$HVENVLOADER_HOUDINI_EXE` 環境変数が設定されている場合はその値で `@HOUDINI_EXE@` を置き換え、設定されていない場合は現在のインタープリタを使用します。全オプションは `python -m hvenvloader <command> --help` を参照してください。
+`python -m hvenvloader` を使うには `scripts/python` を `PYTHONPATH` に追加してください。ランチャーを生成するには、`HVENVLOADER_HOUDINI_EXE` に Houdini の実行ファイルを指定してください。未設定の場合やファイルが存在しない場合は生成を中止します。設定ディレクトリは `HOUDINI_USER_PREF_DIR` で指定できます。
 
 ## Launcher の挙動
+
+### 既存プロジェクトの更新
+
+標準テンプレートを更新したら、`venv > uv > Write Houdini launcher` でランチャーを再生成してください。`houdini.user.bat` や `houdini.user.sh` がある場合はそちらが優先されるため、先に新しい標準テンプレートの変更を取り込んでください。Windows で現在の `$JOB` を保存する場合は `venv > Init Project` で **Write launcher** と **Save current $JOB in launcher** を選びます。Save and Restart では再起動直前の `$JOB` を引き継ぎます。
+
+CLI で既存のランチャーを上書きするには `--force` が必要です。`init --launcher --force` はランチャーだけを再生成します。`init --no-launcher` は新規プロジェクトの初期化と同期だけを実行します。CLI で再生成したランチャーには Shelf で保存した `$JOB` は残りません。
+
+### 起動前の確認
+
+ランチャーと同じディレクトリの `.venv` を使います。`uv init --no-workspace` で新しいプロジェクトが親の `pyproject.toml` に自動登録されるのを防ぎます。親がすでに子を workspace のメンバーに指定している場合は、uv のロックファイルを共有します。hvenvloader 経由の同期やパッケージ追加では `UV_PROJECT_ENVIRONMENT` に子の `.venv` を指定します。
+
+Houdini の実行ファイルと同じディレクトリに `hython3.13.exe` などのバージョン付き hython が 1 種類だけある場合、ランチャー生成時と起動時に Python のメジャー・マイナーバージョンを照合します。標準ランチャーはバージョンが一致しない場合、`.venv` の Python が見つからない場合、パッケージの同期に失敗した場合に起動を中止します。
+
+### テンプレートのカスタマイズ
 
 Windowsのランチャーテンプレートを自分で変更したい場合は、**hvenvloader本体のディレクトリ**にある
 `houdini.bat` を同じ場所へ `houdini.user.bat` という名前でコピーして編集してください。
 shelfとCLIのランチャー生成は、`houdini.user.bat` があれば優先し、無ければ標準の `houdini.bat` を使用します。
 プロジェクトへの出力名は常に `houdini.bat` です。`@HOUDINI_EXE@`、`@HOUDINI_USER_PREF_DIR@`、
 `@HVENVLOADER@` は標準テンプレートと同様に置換されます。変更を既存プロジェクトに反映するには
-`venv > uv > Write Houdini launcher` または `python -m hvenvloader launcher write <project>` で再生成してください。
+`venv > uv > Write Houdini launcher` または `python -m hvenvloader launcher write <project> --force` で再生成してください。
 Linux/macOSでは同じ場所に `houdini.user.sh` を置くと標準の `houdini.sh` より優先され、
 プロジェクトには `houdini.sh` として出力されます。両方のユーザー定義テンプレートはGit管理の対象外です。
 
@@ -108,7 +122,7 @@ launcher から Houdini を起動すると、次の処理を行います。
 
 launcher に渡した引数は順序を保って Houdini に渡します。例: `houdini.bat "scene with spaces.hip"` または `./houdini.sh "scene with spaces.hip"`。既存 project では `venv > uv > Write Houdini launcher` で launcher を更新してください。
 
-shelf tool を使わない場合は、適切な launcher (`houdini.bat` または `houdini.sh`) を project root に手動でコピーし、自分の環境に合わせて Houdini executable path と `HOUDINI_USER_PREF_DIR` の値を編集してください。
+手動でテンプレートをコピーする場合は、`@HOUDINI_EXE@`、`@HOUDINI_USER_PREF_DIR@`、`@HVENVLOADER@` をそれぞれ Houdini の実行ファイル、設定ディレクトリ、hvenvloader 本体のディレクトリに置き換えてください。
 
 launcher 実行時の project root は、常に launcher 自身が置かれている directory です。shelf tool は UI の project root の初期値に `$JOB` を使います。`.hvenvloader/` directory は hvenvloader が管理する生成物専用であり、その `editable_packages/` の内容は再生成または削除されることがあるため、通常は version control の対象外にしてください。任意の `<project-root>/packages/` directory には通常の Houdini Package を配置します。従来どおり手動で管理することも、`venv > Manage Regular Packages` で導入・削除することもできます。
 
@@ -130,7 +144,7 @@ hvenvloader の更新後、既存 project では launcher を再生成してく�
 
 ## Launcher を使わない場合の挙動
 
-生成された launcher を使わずに Houdini を起動した場合、hvenvloader は `python3.11libs/ready.py` に fallback します。
+通常起動では、Houdini の Python バージョンに応じて `python3.11libs/ready.py` または `python3.13libs/ready.py` を実行します。同じ `.venv` を使い続ける限り、HIP を保存したり読み込み直したりしても import 済みのモジュールを保持します。`$JOB` が変わって別の環境に切り替わった場合は、モジュールへの古い参照が残ることがあるため、Houdini を再起動してください。
 
 この mode では、hvenvloader は `$JOB/.venv` の `site-packages` を Houdini の Python path に追加するだけです。インストール済み Python package に含まれる NVHP file は、launcher を使わない fallback mode では読み込まれません。`.venv` から NVHP も discovery したい場合は、生成された launcher を使用してください。
 
@@ -152,7 +166,9 @@ NVHP は意図的に hvenvloader 専用の format です。単体で通常の Ho
 
 重要な convention は、NVHP を提供する各 Python import package が `hpackage.json` という file を含むことです。launcher は `.venv` の metadata と package directory を scan し、`<package>/hpackage.json` を見つけると、その JSON を `HOUDINI_PACKAGE_DIR` 経由で Houdini が discovery できるようにします。
 
-通常 install では import package が `site-packages` 配下に配置されるため、launcher は `hpackage.json` を `site-packages/<package>.json` に直接コピーします。editable local install では import package が source checkout 側に残るため、launcher は `.dist-info/direct_url.json` と `top_level.txt` を読み、`<project-root>/.hvenvloader/editable_packages/` を起動時に作り直します。そこへ `hpackage.json` を内容未変更の `<package>.json` としてコピーし、その隣に source package directory を指す `<package>` directory link を作成します。launcher は通常 install 用の `.venv` `site-packages` を引き続き含めながら、この生成済み overlay を `HOUDINI_PACKAGE_DIR` に直接追加します。editable NVHP がなくなると、hvenvloader は生成済み overlay を削除します。旧 `.venv/.../site-packages/_hvenvloader_houdini_packages/` も hvenvloader の旧生成物と判断できる場合は cleanup しますが、新しい launcher はこの旧 path を `HOUDINI_PACKAGE_DIR` に追加しません。
+通常のインストールでは、`hpackage.json` を `site-packages/<package>.json` にコピーし、ファイル名とハッシュを同じディレクトリの `_hvenvloader_regular_packages.state` に記録します。`uv remove` で削除したり editable に切り替えたりすると、次の同期で記録と一致する JSON だけを削除します。旧バージョンが作った記録のない JSON や手で編集した JSON は残ります。競合が起きたらエラーに表示されたファイルの内容を確認し、必要なものを退避してください。
+
+editable インストールでは `.dist-info/direct_url.json` と `top_level.txt` を参照してソースを探します。起動時に `<project-root>/.hvenvloader/editable_packages/` に `<package>.json` とソースへのディレクトリリンクを作ります。このディレクトリを `HOUDINI_PACKAGE_DIR` に追加し、最後の editable NVHP を削除したら次の同期で片付けます。Python の検索パスには `.pth` のパス行に加えて、メタデータから特定できる `src/` 構成とフラット構成の import 元を追加します。
 
 NVHP はこの `.venv` layout に依存するため、uv で install し、生成された hvenvloader launcher から Houdini を起動してください。source checkout を通常の Houdini Package として直接導入する使い方はサポートしません。この割り切りにより、Houdini、`uv run`、test、build script の間で import の挙動を揃えます。
 
@@ -171,6 +187,8 @@ export/
 ```
 
 export される top-level JSON は `hpackage.json` を内容未変更でコピーします。Python source file (`*.py`) は directory structure を保ったまま Houdini の `scripts/python/<package>/` にコピーします。module tree 内の non-Python file はそこにはコピーしません。Houdini asset directory は exported package folder の直下に残します。`otls`、`scripts`、`toolbar`、`python_panels`、`usd` など、Houdini asset directory として予約されている top-level 名は Houdini asset directory として扱います。NVHP の Python subpackage にはそれらの名前を使わないでください。
+
+エクスポート先にはソースと別のディレクトリを選んでください。上書きできるのは、既存の `<package>.json` と `<package>/scripts/python/<package>/__init__.py` がそろっている場合です。ソースを含むディレクトリやリンクは上書きできません。出力は一時ディレクトリに作成してから置き換えます。
 
 次の layout を starting point として使えます。
 

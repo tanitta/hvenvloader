@@ -1558,18 +1558,71 @@ def local_package_status(project_root, package_name, source_dir=None, package_js
     }
 
 
+_copy_ignore = shutil.ignore_patterns(".git", ".venv", "__pycache__", "*.pyc", "*.pyo")
+
+
 def _copy_local_package_tree(source_dir, destination_dir):
-    shutil.copytree(
-        str(source_dir),
-        str(destination_dir),
-        ignore=shutil.ignore_patterns(
-            ".git",
-            ".venv",
-            "__pycache__",
-            "*.pyc",
-            "*.pyo",
-        ),
-    )
+    shutil.copytree(source_dir, destination_dir, ignore=_copy_ignore)
+
+
+def _copy_digest(directory, *, source=False):
+    """Hash names, kinds and contents without following links in an installed copy."""
+    digest = hashlib.sha256()
+    children = sorted(directory.iterdir(), key=lambda child: child.name)
+    ignored = _copy_ignore(directory, [p.name for p in children]) if source else set()
+    for child in children:
+        if child.name in ignored:
+            continue
+        if _is_directory_link(child):
+            raise ValueError("Cannot verify a linked path in a package copy: {}".format(child))
+        if child.is_dir():
+            content = _copy_digest(child, source=source)
+            # Imports create disposable bytecode. Still protect user files in that directory.
+            if child.name == "__pycache__" and content == hashlib.sha256().hexdigest():
+                continue
+            digest.update(b"D")
+        elif child.is_file():
+            if directory.name == "__pycache__" and child.suffix in (".pyc", ".pyo"):
+                continue
+            content = _file_sha256(child)
+            digest.update(b"F")
+        else:
+            raise ValueError("Cannot verify special file: {}".format(child))
+        digest.update(os.fsencode(child.name) + b"\0" + content.encode("ascii"))
+    return digest.hexdigest()
+
+
+def _copy_identity(directory):
+    info = directory.stat()
+    # On Windows Python 3.11 returns only the low 32 bits of the volume ID.
+    device = info.st_dev & 0xffffffff if os.name == "nt" else info.st_dev
+    return [device, info.st_ino] if info.st_ino else None
+
+
+def _check_installed_directory(package_dir, record):
+    """Verify ownership before removing an installed directory, including on update."""
+    mode = record["directory_mode"]
+    if mode == "junction":
+        if not _is_directory_link(package_dir) or package_dir.resolve() != Path(record["source_dir"]).resolve():
+            raise ValueError("Managed junction has been replaced or redirected: {}".format(package_dir))
+    elif mode == "copy":
+        if _is_directory_link(package_dir) or not package_dir.is_dir():
+            raise ValueError("Managed copy is no longer a real directory: {}".format(package_dir))
+        identity = record.get("copy_identity")
+        if identity and identity != _copy_identity(package_dir):
+            raise ValueError("Managed copy was replaced. Move it aside first: {}".format(package_dir))
+        expected = record.get("copy_sha256")
+        if not expected:
+            # Old records tracked only the JSON. Compare against the original
+            # copy inputs, never trust the current destination as its own baseline.
+            source = Path(record["source_dir"]).resolve()
+            if not source.is_dir() or source.is_relative_to(package_dir.resolve()):
+                raise ValueError("Cannot verify legacy copy. Move it aside first: {}".format(package_dir))
+            expected = _copy_digest(source, source=True)
+        if _copy_digest(package_dir) != expected:
+            raise ValueError("Managed copy differs from its original. Move it aside first: {}".format(package_dir))
+    elif mode != "none":
+        raise ValueError("Unknown managed package directory mode: {}".format(mode))
 
 
 def install_local_houdini_package(
@@ -1643,6 +1696,8 @@ def install_local_houdini_package(
                 destination_dir
             )
         )
+    elif destination_exists and not same_junction and record is not None:
+        _check_installed_directory(destination_dir, record)
 
     json_is_same = json_exists and destination_json.is_file() and (
         _file_sha256(package_json) == _file_sha256(destination_json)
@@ -1668,14 +1723,18 @@ def install_local_houdini_package(
             staged_json = Path(staging) / destination_json.name
             shutil.copy2(package_json, staged_json)
             replacements.append((staged_json, destination_json))
-        state["packages"][package_name] = {
+        new_record = {
             "directory_mode": directory_mode,
             "source_dir": str(source_dir.resolve()),
             "source_json": str(package_json.resolve()),
             "json_sha256": _file_sha256(staged_json),
         }
+        if directory_mode == "copy":
+            new_record["copy_sha256"] = _copy_digest(staged_dir)
+            new_record["copy_identity"] = _copy_identity(staged_dir)
         if _is_directory_link(packages_dir):
-            state["packages"][package_name]["packages_link_target"] = str(packages_dir.resolve())
+            new_record["packages_link_target"] = str(packages_dir.resolve())
+        state["packages"][package_name] = new_record
         _publish_staged_paths(replacements, lambda: _write_local_package_state(project_root, state))
 
     return {
@@ -1710,32 +1769,10 @@ def remove_local_houdini_package(project_root, package_name, force=False):
                 "Installed package JSON was modified after installation; use force to remove it."
             )
 
-    if mode == "junction" and os.path.lexists(package_dir):
-        if not _is_directory_link(package_dir):
-            raise RuntimeError(
-                "Refusing to remove a junction that has been replaced by a real directory: {}".format(
-                    package_dir
-                )
-            )
-        try:
-            expected_source = Path(record["source_dir"]).resolve()
-            if package_dir.resolve() != expected_source:
-                raise RuntimeError(
-                    "Refusing to remove a junction whose target has changed: {}".format(
-                        package_dir
-                    )
-                )
-        except KeyError:
-            raise RuntimeError("Managed junction record has no source directory.")
-    elif mode == "copy" and os.path.lexists(package_dir):
-        if _is_directory_link(package_dir) or not package_dir.is_dir():
-            raise RuntimeError(
-                "Refusing to remove a copied package that is no longer a real directory: {}".format(
-                    package_dir
-                )
-            )
-    elif mode not in LOCAL_PACKAGE_DIRECTORY_MODES:
+    if mode not in LOCAL_PACKAGE_DIRECTORY_MODES:
         raise RuntimeError("Unknown managed package directory mode: {}".format(mode))
+    if os.path.lexists(package_dir):
+        _check_installed_directory(package_dir, record)
 
     removals = [(None, package_json)]
     if mode in ("copy", "junction"):

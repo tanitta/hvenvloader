@@ -106,6 +106,70 @@ class LocalPackageManagementTest(unittest.TestCase):
         self.assertTrue(result["package_dir"].is_dir())
         self.assertTrue(result["package_json"].is_file())
 
+    def _install_copy(self):
+        return tools.install_local_houdini_package(
+            self.project_root, self.source_dir, self.source_json, directory_mode="copy", replace=True
+        )["package_dir"]
+
+    def test_changed_copy_is_never_removed_or_replaced_even_with_force(self):
+        (self.source_dir / "scripts").mkdir()
+        (self.source_dir / "scripts/tool.py").write_text("original")
+        installed = self._install_copy()
+        edited = installed / "scripts/tool.py"
+        edited.write_text("new code")
+        with self.assertRaisesRegex(ValueError, "differs"):
+            self._install_copy()
+        with self.assertRaisesRegex(ValueError, "differs"):
+            tools.remove_local_houdini_package(self.project_root, "SomePackage", force=True)
+        self.assertEqual(edited.read_text(), "new code")
+        self.assertTrue(tools.local_package_status(self.project_root, "SomePackage")["managed"])
+        edited.write_text("original")
+        cache = installed / "scripts/__pycache__"
+        cache.mkdir()
+        (cache / "tool.cpython-313.pyc").touch()
+        tools.remove_local_houdini_package(self.project_root, "SomePackage")
+        self.assertFalse(installed.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows volume ID width")
+    def test_windows_identity_is_stable_between_python_versions(self):
+        with patch.object(Path, "stat") as info:
+            info.return_value.st_dev = 0x123456789a
+            info.return_value.st_ino = 42
+            identity = tools._copy_identity(self.project_root)
+            info.return_value.st_dev = 0x3456789a
+            self.assertEqual(tools._copy_identity(self.project_root), identity)
+
+    def test_replaced_directory_and_new_links_are_protected(self):
+        installed = self._install_copy()
+        link = installed / "external"
+        tools._create_directory_junction(self.source_dir, link)
+        with self.assertRaisesRegex(ValueError, "linked path"):
+            tools.remove_local_houdini_package(self.project_root, "SomePackage")
+        tools._remove_directory_link(link)
+        installed.rename(installed.with_name("old"))
+        self.source_dir.rename(installed)
+        marker = installed / "keep.py"
+        marker.touch()
+        with self.assertRaisesRegex(ValueError, "replaced|differs"):
+            tools.remove_local_houdini_package(self.project_root, "SomePackage", force=True)
+        self.assertTrue(marker.exists())
+
+    def test_legacy_copy_requires_a_match_to_the_original_source(self):
+        (self.source_dir / ".git").mkdir()
+        installed = self._install_copy()
+        state = tools._read_local_package_state(self.project_root)
+        record = state["packages"]["SomePackage"]
+        del record["copy_sha256"]
+        record.pop("copy_identity", None)
+        tools._write_local_package_state(self.project_root, state)
+        extra = installed / "new.hda"
+        extra.touch()
+        with self.assertRaisesRegex(ValueError, "differs"):
+            tools.remove_local_houdini_package(self.project_root, "SomePackage")
+        extra.unlink()
+        tools.remove_local_houdini_package(self.project_root, "SomePackage")
+        self.assertFalse(installed.exists())
+
     def test_none_mode_uses_and_preserves_existing_directory(self):
         installed_dir = self.project_root / "packages" / "SomePackage"
         installed_dir.mkdir(parents=True)

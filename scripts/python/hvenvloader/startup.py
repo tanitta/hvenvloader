@@ -5,10 +5,13 @@ from pathlib import Path
 
 import hou
 
+from .project import check_venv, python_version_tag
+
 
 MESSAGE_HEADER = "hvenvloader"
-SESSION_SITE_PACKAGES_ATTR = "hvenvloader_venv_site_packages_path"
-SESSION_ADDED_PATHS_ATTR = "hvenvloader_venv_added_paths"
+# The interpreter and sys.path survive a scene load, but hou.session may not.
+_active_site_packages = ""
+_added_paths = []
 
 
 def _is_launcher_mode():
@@ -61,7 +64,7 @@ def _venv_root():
 
 
 def _site_packages_candidates(venv_root):
-    version = "{}.{}".format(sys.version_info.major, sys.version_info.minor)
+    version = python_version_tag()
     return [
         venv_root / "Lib" / "site-packages",
         venv_root / "lib" / "python{}".format(version) / "site-packages",
@@ -74,73 +77,52 @@ def _find_site_packages_path():
     if not venv_root:
         return ""
 
+    if (venv_root / "pyvenv.cfg").is_file():
+        try:
+            check_venv(venv_root.parent, python_version_tag())
+        except (OSError, ValueError) as exc:
+            print("[{}] {}".format(MESSAGE_HEADER, exc), file=sys.stderr)
+            return ""
+
     for path in _site_packages_candidates(venv_root):
         if path.is_dir():
-            return str(path)
+            return str(path.resolve())
 
     return ""
 
 
-def _session_site_packages_path():
-    if not hasattr(hou.session, SESSION_SITE_PACKAGES_ATTR):
-        setattr(hou.session, SESSION_SITE_PACKAGES_ATTR, "")
-    return getattr(hou.session, SESSION_SITE_PACKAGES_ATTR)
-
-
-def _session_added_paths():
-    if not hasattr(hou.session, SESSION_ADDED_PATHS_ATTR):
-        setattr(hou.session, SESSION_ADDED_PATHS_ATTR, [])
-    return list(getattr(hou.session, SESSION_ADDED_PATHS_ATTR))
-
-
 def unload_python_packages():
-    added_paths = _session_added_paths()
-    if not added_paths:
-        site_packages_path = _session_site_packages_path()
-        if site_packages_path:
-            added_paths = [site_packages_path]
-
-    if not added_paths:
-        return
-
-    sys.path = [
-        path
-        for path in sys.path
-        if not any(_same_path(path, added_path) for added_path in added_paths)
+    global _active_site_packages
+    sys.path[:] = [
+        path for path in sys.path
+        if not any(_same_path(path, added) for added in _added_paths)
     ]
-    for added_path in added_paths:
-        _remove_modules_in_directory(added_path)
-    setattr(hou.session, SESSION_SITE_PACKAGES_ATTR, "")
-    setattr(hou.session, SESSION_ADDED_PATHS_ATTR, [])
+    for added in _added_paths:
+        _remove_modules_in_directory(added)
+    _added_paths.clear()
+    _active_site_packages = ""
 
 
 def load_python_packages():
+    global _active_site_packages
     site_packages_path = _find_site_packages_path()
-    previous_site_packages_path = _session_site_packages_path()
-
-    if previous_site_packages_path and not _same_path(
-        previous_site_packages_path,
-        site_packages_path,
-    ):
+    if _active_site_packages:
+        if site_packages_path and _same_path(_active_site_packages, site_packages_path):
+            return True
         unload_python_packages()
+        print("[{}] Project environment changed. Restart Houdini to reset any cached imports.".format(
+            MESSAGE_HEADER
+        ))
 
     if not site_packages_path:
-        setattr(hou.session, SESSION_SITE_PACKAGES_ATTR, "")
         return False
 
-    before_paths = list(sys.path)
+    before = {_normalize_path(path) for path in sys.path if isinstance(path, str)}
     site.addsitedir(site_packages_path)
-
-    added_paths = []
-    for path in sys.path:
-        if not any(_same_path(path, before_path) for before_path in before_paths):
-            added_paths.append(path)
-
-    if not any(_same_path(path, site_packages_path) for path in added_paths):
-        added_paths.insert(0, site_packages_path)
-
-    setattr(hou.session, SESSION_SITE_PACKAGES_ATTR, site_packages_path)
-    setattr(hou.session, SESSION_ADDED_PATHS_ATTR, added_paths)
+    _added_paths.extend(
+        path for path in sys.path if isinstance(path, str) and _normalize_path(path) not in before
+    )
+    _active_site_packages = site_packages_path
     return True
 
 
@@ -154,9 +136,6 @@ def _event_types(*names):
 
 
 def hvenvloader_scene_event_callback(event_type):
-    if event_type in _event_types("BeforeSave", "BeforeClear", "BeforeLoad"):
-        unload_python_packages()
-
     if event_type in _event_types("AfterSave", "AfterClear", "AfterLoad"):
         load_python_packages()
 

@@ -7,6 +7,7 @@ import re
 import stat
 import tempfile
 
+from .package_sync import houdini_python_version
 from .project import check_venv
 
 
@@ -65,18 +66,11 @@ def check_launcher_target(root, executable, overwrite, version=None):
     if not executable.is_file() or not os.access(executable, os.X_OK):
         raise ValueError("Houdini executable not found or not executable: {}".format(executable))
 
-    # A standard Houdini installation ships a versioned hython alongside Houdini.
-    versions = {
-        match[1] for path in executable.parent.glob("hython*")
-        if (match := re.fullmatch(r"hython(\d+\.\d+)(?:\.exe)?", path.name)) and path.is_file()
-    }
-    if len(versions) == 1:
-        houdini_version = versions.pop()
-        if version and re.fullmatch(r"\d+\.\d+(?:\.\d+)?", version):
-            if ".".join(version.split(".")[:2]) != houdini_version:
-                raise ValueError("Houdini uses Python {}, requested {}.".format(houdini_version, version))
-        version = version or houdini_version
-    return executable, version
+    houdini_version = houdini_python_version(executable)
+    if houdini_version and version and re.fullmatch(r"\d+\.\d+(?:\.\d+)?", version):
+        if ".".join(version.split(".")[:2]) != houdini_version:
+            raise ValueError("Houdini uses Python {}, requested {}.".format(houdini_version, version))
+    return executable, version or houdini_version
 
 
 def write_launcher(root, templates, executable, prefs, *, overwrite=False, job=None, version=None):

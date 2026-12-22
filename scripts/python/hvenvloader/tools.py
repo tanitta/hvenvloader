@@ -14,7 +14,8 @@ import uuid
 from pathlib import Path
 
 from . import package_sync
-from .launcher import launcher_name, launcher_path, launcher_template_path, write_launcher
+from .launcher import launcher_name, launcher_path, write_launcher
+from .launcher import launcher_template_path as launcher_template_path
 from .project import check_venv, python_version_tag, uv_init_args, uv_sync_args
 
 

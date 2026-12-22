@@ -3,6 +3,7 @@ import hashlib
 import json
 import locale
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -402,6 +403,15 @@ def sync_houdini_package_jsons(site_packages_path, editable_package_path=None):
     _write_python_paths_file(site_packages_path, paths)
 
 
+def houdini_python_version(executable):
+    """Look for the versioned hython shipped alongside a Houdini executable."""
+    versions = {
+        match[1] for path in Path(executable).parent.glob("hython*")
+        if (match := re.fullmatch(r"hython(\d+\.\d+)(?:\.exe)?", path.name)) and path.is_file()
+    }
+    return versions.pop() if len(versions) == 1 else None
+
+
 def main(argv):
     if len(argv) not in (2, 3):
         return 2
@@ -411,6 +421,16 @@ def main(argv):
         editable_package_path = argv[2]
 
     try:
+        executable = os.environ.get("HOUDINI_EXE")
+        if executable and os.environ.get("HVENVLOADER_LAUNCHER") == "1":
+            expected = houdini_python_version(executable)
+            actual = "{}.{}".format(*sys.version_info[:2])
+            if expected and actual != expected:
+                raise ValueError(
+                    "Houdini uses Python {}, but the project uses {}. Run uv sync --python {}.".format(
+                        expected, actual, expected
+                    )
+                )
         sync_houdini_package_jsons(argv[1], editable_package_path)
     except (OSError, ValueError) as exc:
         print("hvenvloader: package sync failed: {}".format(exc), file=sys.stderr)

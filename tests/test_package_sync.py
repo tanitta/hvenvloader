@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -312,6 +313,14 @@ class PackageSyncTest(unittest.TestCase):
         link = self.root_path / "link&%PATH%!"
         package_sync._create_directory_link(source, link)
         self.assertEqual(link.resolve(), source.resolve())
+
+    def test_launch_rechecks_houdini_python_before_modifying_environment(self):
+        executable = self.root_path / "houdini"
+        (self.root_path / "hython9.99").touch()
+        with patch.dict(os.environ, HVENVLOADER_LAUNCHER="1", HOUDINI_EXE=str(executable)), \
+             patch.object(package_sync, "sync_houdini_package_jsons") as sync:
+            self.assertEqual(package_sync.main(["sync", str(self.site_packages_path)]), 1)
+            sync.assert_not_called()
 
     def test_uv_remove_keeps_regular_direct_install_in_site_packages(self):
         package_dir = self.site_packages_path / "SomePackage"

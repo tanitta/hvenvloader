@@ -404,7 +404,8 @@ def main(argv=None):
         return 2
 
     if getattr(args, "_init_default", False):
-        if not (args.init or args.no_init or args.sync or args.no_sync or args.launcher or args.no_launcher):
+        # Positive switches select steps. Negative switches only subtract steps.
+        if not (args.init or args.sync or args.launcher):
             args.init = True
             args.sync = True
             args.launcher = True

@@ -187,6 +187,31 @@ class PackageSyncTest(unittest.TestCase):
             "{}\n",
         )
 
+    def test_flat_editable_finder_is_importable_without_executing_pth_code(self):
+        package, _, dist = self._add_editable_package()
+        flat = package.parents[1] / package.name
+        package.rename(flat)
+        (flat / "__init__.py").touch()
+        (flat.parent / "helper.py").touch()
+        (dist / "top_level.txt").write_text("SomePackage\nhelper\n")
+        site = self.site_packages_path
+        (site / "finder.pth").write_text("import missing_finder; missing_finder.install()\n")
+        package_sync.sync_houdini_package_jsons(site, self.editable_package_path)
+        listing = site / package_sync.PYTHON_PATHS_NAME
+        self.assertEqual(listing.read_text(encoding="utf-8").splitlines(), [str(flat.parent)])
+        self.assertEqual((self.editable_package_path / flat.name).resolve(), flat.resolve())
+        shutil.rmtree(dist)
+        package_sync.sync_houdini_package_jsons(site, self.editable_package_path)
+        self.assertFalse(listing.exists())
+
+    def test_does_not_duplicate_editable_paths_already_listed_by_pth(self):
+        package, _, _ = self._add_editable_package()
+        site = self.site_packages_path
+        (site / "source.pth").write_text(str(package.parent), encoding="utf-8")
+        paths, packages = package_sync._discover_editables(site)
+        self.assertEqual(paths, [package.parent])
+        self.assertEqual(packages, [package])
+
     def test_recognized_legacy_overlay_is_removed(self):
         package_dir, _, _ = self._add_editable_package()
         legacy_path = (

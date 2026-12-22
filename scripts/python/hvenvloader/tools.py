@@ -772,7 +772,8 @@ def _safe_env_var(name):
 
 
 def _toml_string(value):
-    return json.dumps(value)
+    # TOML basic strings accept UTF-8, but not JSON's UTF-16 surrogate escapes.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def _write_nvhp_scaffold(root, files, overwrite):
@@ -836,7 +837,7 @@ where = ["src"]
         version=_toml_string(version),
         description=_toml_string(description),
         requires_python=_toml_string(requires_python),
-        package_name=package_name,
+        package_name=_toml_string(package_name),
         package_data=package_data_text,
     )
 

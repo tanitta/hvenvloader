@@ -1,6 +1,7 @@
 from pathlib import Path
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
@@ -16,6 +17,12 @@ class CreateTests(unittest.TestCase):
         self.root = self.parent / "Widget"
         self.package = self.root / "src/Widget"
         self.args = ["nvhp", "create", "Widget", str(self.parent)]
+
+    def test_unicode_import_name_and_description_produce_valid_toml(self):
+        self.assertEqual(cli.main(self.args + ["--package-name", "ツール", "--description", "道具🔧"]), 0)
+        config = tomllib.loads((self.root / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(config["project"]["description"], "道具🔧")
+        self.assertIn("hpackage.json", config["tool"]["setuptools"]["package-data"]["ツール"])
 
     def test_force_preserves_python_and_replaces_generated_config(self):
         self.assertEqual(cli.main(self.args), 0)

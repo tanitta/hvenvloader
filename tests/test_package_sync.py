@@ -309,6 +309,41 @@ class PackageSyncTest(unittest.TestCase):
             external_path.resolve(),
         )
 
+    def test_missing_checkout_fails_without_losing_last_sync_until_removed(self):
+        package, data, dist = self._add_editable_package()
+        source = package.parents[1]
+        site = self.site_packages_path
+        overlay = self.editable_package_path
+        args = ["sync", str(site), str(overlay)]
+        self.assertEqual(package_sync.main(args), 0)
+        listing = site / package_sync.PYTHON_PATHS_NAME
+        before = listing.read_bytes()
+        moved = source.rename(source.with_name("moved"))
+        with self.assertRaisesRegex(FileNotFoundError, "Missing editable source") as exc:
+            package_sync.sync_houdini_package_jsons(site, overlay)
+        self.assertIn(str(source), str(exc.exception))
+        self.assertEqual(package_sync.main(args), 1)
+        self.assertEqual((overlay / "SomePackage.json").read_text(), data)
+        self.assertEqual(listing.read_bytes(), before)
+        self.assertEqual(package_sync._editable_package_dirs(dist), [])
+        shutil.rmtree(dist)
+        self.assertEqual(package_sync.main(args), 0)
+        self.assertFalse(overlay.exists())
+        self.assertFalse(listing.exists())
+        self.assertTrue((moved / "src/SomePackage/hpackage.json").is_file())
+
+    def test_broken_package_link_fails_until_a_replacement_is_discovered(self):
+        package, _, _ = self._add_editable_package()
+        overlay = self.editable_package_path
+        site = self.site_packages_path
+        package_sync.sync_houdini_package_jsons(site, overlay)
+        moved = package.rename(package.with_name("moved"))
+        with self.assertRaisesRegex(FileNotFoundError, "Missing editable NVHP directory"):
+            package_sync.sync_houdini_package_jsons(site, overlay)
+        flat = moved.rename(package.parents[1] / package.name)
+        package_sync.sync_houdini_package_jsons(site, overlay)
+        self.assertEqual((overlay / package.name).resolve(), flat.resolve())
+
     def test_editable_failure_keeps_last_good_overlay_and_returns_nonzero(self):
         source, data, _ = self._add_editable_package()
         overlay = self.editable_package_path

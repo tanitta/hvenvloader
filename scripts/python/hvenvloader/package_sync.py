@@ -108,11 +108,7 @@ def _editable_source_root(dist_info_path):
     return _path_from_file_url(url)
 
 
-def _editable_candidates(dist_info_path):
-    source_root = _editable_source_root(dist_info_path)
-    if not source_root:
-        return []
-
+def _editable_candidates(dist_info_path, source_root):
     package_dirs = []
     top_level_packages = _top_level_packages(dist_info_path)
     for package_name in top_level_packages:
@@ -127,7 +123,11 @@ def _editable_candidates(dist_info_path):
 
 
 def _editable_package_dirs(dist_info_path):
-    return [path for path in _editable_candidates(dist_info_path) if (path / "hpackage.json").is_file()]
+    # Shelf removal must still work when the user has moved the checkout.
+    source = _editable_source_root(dist_info_path)
+    if not source or not source.is_dir():
+        return []
+    return [path for path in _editable_candidates(dist_info_path, source) if (path / "hpackage.json").is_file()]
 
 
 def _check_file_destination(path):
@@ -394,18 +394,46 @@ def _write_python_paths_file(site_packages_path, paths):
     _update_files(site_packages_path, {python_paths_path: text.encode("utf-8")})
 
 
-def _discover_editables(site):
+def _check_broken_overlay_links(overlay, sources, packages):
+    if _is_directory_link(overlay.parent) or not _is_generated_overlay(overlay):
+        return
+    found = {path.name for path in packages}
+    for link in overlay.iterdir():
+        if link.name in found or not _is_directory_link(link) or link.is_dir():
+            continue
+        target = link.resolve()
+        if target.parent in sources or (target.parent.name == "src" and target.parent.parent in sources):
+            raise FileNotFoundError(
+                "Missing editable NVHP directory: {}. Restore the package or update the editable install.".format(
+                    target
+                )
+            )
+
+
+def _discover_editables(site, overlay=None):
     # setuptools can install a finder via an import-only .pth instead of listing
     # the checkout. Resolve conventional flat and src layouts from metadata.
     paths = {path.resolve(): path for path in _pth_python_paths(site)}
     packages = {}
+    sources = set()
     for dist in sorted(site.glob("*.dist-info")):
-        for candidate in _editable_candidates(dist):
+        source = _editable_source_root(dist)
+        if source is None:
+            continue
+        if not source.is_dir():
+            raise FileNotFoundError(
+                "Missing editable source for {}: {}. Restore it, reinstall from its new location "
+                "or remove the dependency with uv remove.".format(dist.name, source)
+            )
+        sources.add(source.resolve())
+        for candidate in _editable_candidates(dist, source):
             if (candidate / "hpackage.json").is_file():
                 packages.setdefault(candidate.resolve(), candidate)
             elif not (candidate / "__init__.py").is_file() and not candidate.with_suffix(".py").is_file():
                 continue
             paths.setdefault(candidate.parent.resolve(), candidate.parent)
+    if overlay is not None and sources:
+        _check_broken_overlay_links(Path(overlay), sources, packages.values())
     return list(paths.values()), list(packages.values())
 
 
@@ -415,7 +443,7 @@ def sync_houdini_package_jsons(site_packages_path, editable_package_path=None):
         raise FileNotFoundError("Missing site-packages: {}".format(site_packages_path))
 
     _check_file_destination(site_packages_path / PYTHON_PATHS_NAME)
-    paths, packages = _discover_editables(site_packages_path)
+    paths, packages = _discover_editables(site_packages_path, editable_package_path)
     _remove_legacy_editable_package_dir(site_packages_path)
     _sync_regular_packages(site_packages_path, packages if editable_package_path is not None else ())
     if editable_package_path is not None:

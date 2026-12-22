@@ -106,6 +106,14 @@ class LauncherArgsTests(unittest.TestCase):
                                 json.loads(completed.stdout),
                                 [expected, 'custom' if custom else None],
                             )
+                            if include_job and job:
+                                restarted = subprocess.run(
+                                    command, env=dict(env, HVENVLOADER_RESTART_HIP="saved.hip"),
+                                    capture_output=True, timeout=10,
+                                    creationflags=subprocess.CREATE_NO_WINDOW,
+                                )
+                                self.assertEqual(restarted.returncode, 0, restarted.stderr)
+                                self.assertEqual(json.loads(restarted.stdout)[0], inherited_job)
 
     @unittest.skipIf(os.name == 'nt', 'Unix launcher')
     def test_unix_arguments(self):

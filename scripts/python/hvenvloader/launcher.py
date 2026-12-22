@@ -34,7 +34,8 @@ def _windows_job_preamble(job):
         raise ValueError("$JOB contains characters that cannot be written as a Windows path.")
 
     preamble = "@setlocal EnableExtensions DisableDelayedExpansion\n"
-    assignment = '@set "JOB={}"\n'.format(job.replace("%", "%%"))
+    # Save and Restart supplies the current scene's JOB, which may have changed.
+    assignment = '@if not defined HVENVLOADER_RESTART_HIP set "JOB={}"\n'.format(job.replace("%", "%%"))
     if job.isascii():
         return preamble + assignment
 

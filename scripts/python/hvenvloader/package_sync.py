@@ -1,3 +1,5 @@
+from contextlib import ExitStack
+import hashlib
 import json
 import locale
 import os
@@ -5,6 +7,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -12,6 +15,8 @@ from urllib.parse import unquote, urlparse
 LEGACY_EDITABLE_PACKAGE_DIR_NAME = "_hvenvloader_houdini_packages"
 STALE_EDITABLE_BOOTSTRAP_JSON_NAME = "_hvenvloader_editable_packages.json"
 PYTHON_PATHS_NAME = "_hvenvloader_python_paths.txt"
+# Houdini scans *.json in site-packages, so the manifest must not end in .json.
+REGULAR_STATE_NAME = "_hvenvloader_regular_packages.state"
 
 
 def _read_text(path):
@@ -130,16 +135,79 @@ def _editable_package_dirs(dist_info_path):
     return result
 
 
-def _sync_regular_package(site_packages_path, package_dir):
-    if package_dir.name == LEGACY_EDITABLE_PACKAGE_DIR_NAME:
+def _update_files(directory, changes):
+    """Stage each write beside its destination, rolling back the set on error."""
+    if not changes:
         return
+    with tempfile.TemporaryDirectory(dir=directory, prefix=".hvenv-") as staging, ExitStack() as undo:
+        for index, (path, data) in enumerate(changes.items()):
+            staged = Path(staging) / str(index)
+            if data is not None:
+                staged.write_bytes(data)
+            if path.exists():
+                backup = staged.with_suffix(".backup")
+                path.rename(backup)
+                undo.callback(backup.replace, path)
+            if data is not None:
+                staged.replace(path)
+                undo.callback(path.unlink, missing_ok=True)
+        undo.pop_all()
 
-    source_json_path = package_dir / "hpackage.json"
-    if not source_json_path.is_file():
-        return
 
-    destination_json_path = site_packages_path / "{}.json".format(package_dir.name)
-    shutil.copyfile(str(source_json_path), str(destination_json_path))
+def _regular_state(site):
+    path = site / REGULAR_STATE_NAME
+    if _is_directory_link(path):
+        raise ValueError("Refusing a linked NVHP manifest: {}".format(path))
+    if not path.exists():
+        return {}
+    state = json.loads(path.read_bytes())
+    if not isinstance(state, dict) or not all(
+        Path(name).name == name and name.endswith(".json") and isinstance(digest, str)
+        for name, digest in state.items()
+    ):
+        raise ValueError("Invalid NVHP manifest: {}".format(path))
+    return state
+
+
+def _sync_regular_packages(site):
+    """Reconcile only the JSON files that we wrote into this environment."""
+    previous = _regular_state(site)
+    sources = {
+        package.name + ".json": package / "hpackage.json"
+        for package in site.iterdir()
+        if package.name != LEGACY_EDITABLE_PACKAGE_DIR_NAME
+        and package.is_dir() and (package / "hpackage.json").is_file()
+    }
+    current = {}
+    changes = {}
+    for name in sorted(previous.keys() | sources.keys()):
+        path = site / name
+        if _is_directory_link(path) or (path.exists() and not path.is_file()):
+            raise ValueError("Unsafe NVHP JSON destination: {}".format(path))
+        installed = path.read_bytes() if path.is_file() else None
+        owned = installed is not None and previous.get(name) == hashlib.sha256(installed).hexdigest()
+        if name not in sources:
+            if owned:
+                changes[path] = None
+            elif installed is not None:
+                print("hvenvloader: keeping modified NVHP JSON: {}".format(path), file=sys.stderr)
+            continue
+        data = sources[name].read_bytes()
+        if installed is not None and not owned:
+            # An older installation may have an identical, untracked copy.
+            # Matching content alone is not permission to remove it later.
+            if installed == data:
+                continue
+            raise FileExistsError("Refusing to overwrite an unmanaged or modified NVHP JSON: {}".format(path))
+        current[name] = hashlib.sha256(data).hexdigest()
+        if data != installed:
+            changes[path] = data
+
+    if current != previous:
+        changes[site / REGULAR_STATE_NAME] = (
+            json.dumps(current, sort_keys=True).encode("utf-8") if current else None
+        )
+    _update_files(site, changes)
 
 
 def _is_directory_link(path):
@@ -327,9 +395,7 @@ def sync_houdini_package_jsons(site_packages_path, editable_package_path=None):
     _write_python_paths_file(site_packages_path)
     _remove_legacy_editable_package_dir(site_packages_path)
 
-    for package_dir in site_packages_path.iterdir():
-        if package_dir.is_dir():
-            _sync_regular_package(site_packages_path, package_dir)
+    _sync_regular_packages(site_packages_path)
 
     if editable_package_path is None:
         return

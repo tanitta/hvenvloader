@@ -3,6 +3,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -76,6 +77,80 @@ class PackageSyncTest(unittest.TestCase):
         )
         self.assertFalse(self.editable_package_path.exists())
         self.assertFalse((self.root_path / "packages").exists())
+
+    def test_regular_update_switch_to_editable_then_remove(self):
+        site = self.site_packages_path
+        overlay = self.editable_package_path
+        package = site / "SomePackage"
+        package.mkdir()
+        other = site / "unrelated.json"
+        other.write_text("keep")
+        for data in ("{}", '{"updated":true}'):
+            (package / "hpackage.json").write_text(data)
+            package_sync.sync_houdini_package_jsons(site, overlay)
+            self.assertEqual((site / "SomePackage.json").read_text(), data)
+        shutil.rmtree(package)
+        _, data, dist = self._add_editable_package()
+        package_sync.sync_houdini_package_jsons(site, overlay)
+        self.assertFalse((site / "SomePackage.json").exists())
+        self.assertFalse((site / package_sync.REGULAR_STATE_NAME).exists())
+        self.assertEqual((overlay / "SomePackage.json").read_text(), data)
+        shutil.rmtree(dist)
+        package_sync.sync_houdini_package_jsons(site, overlay)
+        self.assertFalse(overlay.exists())
+        self.assertEqual(other.read_text(), "keep")
+
+    def test_regular_sync_preserves_modified_and_unmanaged_files(self):
+        site = self.site_packages_path
+        package = site / "Widget"
+        package.mkdir()
+        (package / "hpackage.json").write_text("{}")
+        target = site / "Widget.json"
+        package_sync.sync_houdini_package_jsons(site)
+        target.write_text("modified")
+        with self.assertRaises(FileExistsError):
+            package_sync.sync_houdini_package_jsons(site)
+        shutil.rmtree(package)
+        package_sync.sync_houdini_package_jsons(site)
+        self.assertEqual(target.read_text(), "modified")
+        package.mkdir()
+        (package / "hpackage.json").write_text("modified")
+        package_sync.sync_houdini_package_jsons(site)
+        shutil.rmtree(package)
+        package_sync.sync_houdini_package_jsons(site)
+        self.assertEqual(target.read_text(), "modified")
+
+    def test_invalid_manifest_cannot_delete_files_outside_site_packages(self):
+        site = self.site_packages_path
+        keep = site.parent / "keep.json"
+        keep.write_bytes(b"{}")
+        (site / package_sync.REGULAR_STATE_NAME).write_text(json.dumps({
+            "../keep.json": package_sync.hashlib.sha256(b"{}").hexdigest()
+        }))
+        with self.assertRaises(ValueError):
+            package_sync.sync_houdini_package_jsons(site)
+        self.assertTrue(keep.is_file())
+
+    def test_manifest_write_failure_restores_previous_generated_files(self):
+        site = self.site_packages_path
+        package = site / "Widget"
+        package.mkdir()
+        (package / "hpackage.json").write_text("{}")
+        package_sync.sync_houdini_package_jsons(site)
+        manifest = site / package_sync.REGULAR_STATE_NAME
+        original = manifest.read_bytes()
+        (package / "hpackage.json").write_text('{"update":true}')
+        replace = Path.replace
+
+        def fail_manifest(path, target):
+            if target == manifest and path.suffix != ".backup":
+                raise PermissionError("locked")
+            return replace(path, target)
+
+        with patch.object(Path, "replace", fail_manifest), self.assertRaises(PermissionError):
+            package_sync.sync_houdini_package_jsons(site)
+        self.assertEqual(manifest.read_bytes(), original)
+        self.assertEqual((site / "Widget.json").read_text(), "{}")
 
     def test_editable_package_uses_project_overlay_and_cleans_it_when_removed(self):
         package_dir, package_json, dist_info_path = self._add_editable_package()

@@ -447,7 +447,7 @@ class LauncherTemplateTest(unittest.TestCase):
             "set \"HOUDINI_PACKAGE_DIR=%HVENVLOADER_PROJECT_PACKAGE_DIR%;"
         )
         editable_overlay = text.index(
-            "set \"HOUDINI_PACKAGE_DIR=!HOUDINI_PACKAGE_DIR!;"
+            "set \"HOUDINI_PACKAGE_DIR=%HOUDINI_PACKAGE_DIR%;"
             "%HVENVLOADER_EDITABLE_PACKAGE_DIR%\""
         )
         self.assertLess(site_packages, project_packages)

@@ -88,11 +88,23 @@ def write_launcher(root, templates, executable, prefs, *, overwrite=False, job=N
     if output.parent.resolve() == templates.resolve():
         raise ValueError("The project launcher would overwrite the hvenvloader template.")
     template = launcher_template_path(templates, output.name)
-    text = template.read_text(encoding="utf-8")
-    text = text.replace("@HOUDINI_EXE@", str(executable))
-    text = text.replace("@HOUDINI_USER_PREF_DIR@", prefs or "")
-    text = text.replace("@HVENVLOADER@", str(templates))
     windows = output.suffix == ".bat"
+    tokens = {
+        "@HOUDINI_EXE@": str(executable),
+        "@HOUDINI_USER_PREF_DIR@": prefs or "",
+        "@HVENVLOADER@": str(templates),
+    }
+
+    def substitute(match):
+        value = tokens[match[0]]
+        if any(ord(char) < 32 for char in value) or (windows and '"' in value):
+            raise ValueError("Invalid launcher path for {}".format(match[0]))
+        if windows:
+            return value.replace("%", "%%")
+        # The POSIX template uses double-quoted assignments.
+        return re.sub(r'[\\"$\x60]', lambda char: "\\" + char[0], value)
+
+    text = re.sub("|".join(tokens), substitute, template.read_text(encoding="utf-8"))
     if windows and job:
         text = _windows_job_preamble(job) + text
 

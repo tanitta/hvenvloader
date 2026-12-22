@@ -1,10 +1,12 @@
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+import venv
 from unittest.mock import Mock, patch
 
 
@@ -16,12 +18,13 @@ from hvenvloader import tools
 
 class LauncherArgsTests(unittest.TestCase):
     def _prepare_launcher(self, root, name):
+        venv.EnvBuilder(with_pip=False).create(root / ".venv")
         text = (ROOT / name).read_text(encoding='utf-8')
         text = text.replace('@HOUDINI_EXE@', sys.executable)
         text = text.replace('@HOUDINI_USER_PREF_DIR@', str(root))
-        text = text.replace('@HVENVLOADER@', str(root))
+        text = text.replace('@HVENVLOADER@', str(ROOT))
         launcher = root / name
-        launcher.write_text(text, encoding='utf-8')
+        launcher.write_text(text, encoding='utf-8', newline='\r\n' if name.endswith('.bat') else '\n')
         writer = root / 'capture.py'
         writer.write_text(
             'import json, os, pathlib, sys\n'
@@ -50,11 +53,66 @@ class LauncherArgsTests(unittest.TestCase):
             self.assertEqual(json.loads(result_path.read_text()), expected)
 
     @unittest.skipUnless(os.name == 'nt', 'Windows launcher')
+    def test_windows_environment_preserves_literal_paths(self):
+        with tempfile.TemporaryDirectory(prefix='hv 日本語 ! & ') as directory:
+            root = Path(directory)
+            launcher, writer = self._prepare_launcher(root, 'houdini.bat')
+            site = root / '.venv/Lib/site-packages'
+            source = root / '開発!環境 %PATH% & (one)'
+            source.mkdir()
+            second = root / '二番目!'
+            second.mkdir()
+            (site / 'extra.pth').write_text(f'{source}\n{second}\n', encoding='utf-8')
+            folder = root / 'packages'
+            folder.mkdir()
+            writer.write_text(
+                'import os, json\n'
+                'print(json.dumps([os.environ[k] for k in ("PYTHONPATH", "HOUDINI_PACKAGE_DIR", '
+                '"HVENVLOADER_LAUNCHER_PATH", "HOUDINI_USER_PREF_DIR")]))\n'
+            )
+            env = dict(os.environ, TEST_LAUNCHER=str(launcher), TEST_WRITER=str(writer), PYTHONPATH='base!path')
+            env.pop('HVENVLOADER_RESTART_HIP', None)
+            result = subprocess.run(
+                'cmd.exe /d /v:off /s /c ""%TEST_LAUNCHER%" "%TEST_WRITER%""',
+                env=env, capture_output=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), [
+                ';'.join(map(str, [site, source, second, 'base!path'])),
+                f'{folder};{site}', str(launcher), str(root),
+            ])
+
+    def test_failed_sync_and_missing_environment_do_not_start_houdini(self):
+        with tempfile.TemporaryDirectory(prefix='hv sync ') as directory:
+            root = Path(directory)
+            launcher, writer = self._prepare_launcher(root, tools.launcher_name())
+            site = next((root / '.venv').rglob('site-packages'))
+            (site / 'Broken').mkdir()
+            (site / 'Broken/hpackage.json').write_text('{}')
+            (site / 'Broken.json').mkdir()
+            result = root / 'result.json'
+            env = dict(os.environ, TEST_LAUNCHER=str(launcher), TEST_WRITER=str(writer), RESULT=str(result))
+            env.pop('HVENVLOADER_RESTART_HIP', None)
+            command = ('cmd.exe /d /v:off /s /c ""%TEST_LAUNCHER%" "%TEST_WRITER%""'
+                       if os.name == 'nt' else ['bash', str(launcher), str(writer)])
+            for missing in (False, True):
+                if missing:
+                    (root / '.venv').rename(root / 'missing')
+                completed = subprocess.run(command, env=env, capture_output=True, timeout=10)
+                self.assertNotEqual(completed.returncode, 0)
+                self.assertIn(b'hvenvloader:', completed.stderr)
+                self.assertFalse(result.exists())
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows launcher')
     def test_windows_launcher_job_can_be_saved_and_replaced(self):
         with tempfile.TemporaryDirectory(prefix='launcher job ') as directory:
             root = Path(directory)
             templates = root / 'templates'
             templates.mkdir()
+            venv.EnvBuilder(with_pip=False).create(root / ".venv")
+            sync = Path("scripts/python/hvenvloader/package_sync.py")
+            (templates / sync.parent).mkdir(parents=True)
+            shutil.copy(ROOT / sync, templates / sync)
             template = templates / 'houdini.bat'
             template.write_bytes((ROOT / template.name).read_bytes())
             writer = root / 'capture_job.py'

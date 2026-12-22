@@ -100,7 +100,8 @@ class CliCommandTests(unittest.TestCase):
                         self.assertTrue(text.startswith('custom\n' if use_custom else 'standard\n'))
                         self.assertNotIn('@HOUDINI_EXE@', text)
                         self.assertIn('C:/fake/pref', text)
-                        self.assertIn(str(templates), text)
+                        rendered = str(templates).replace("\\", "\\\\") if name == "houdini.sh" else str(templates)
+                        self.assertIn(rendered, text)
                         if use_custom:
                             self.assertEqual(custom.read_text(encoding='utf-8'), 'custom\n' + tokens)
 

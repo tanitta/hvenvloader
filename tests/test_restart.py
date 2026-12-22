@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+import venv
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,12 +55,13 @@ class RestartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='restart-launcher-') as directory:
             root = Path(directory)
             # Python stands in for Houdini and executes the supplied HIP path.
+            venv.EnvBuilder(with_pip=False).create(root / '.venv')
             hip = root / 'scene & 100% !.py'
             hip.write_text('from pathlib import Path\nPath(__file__).with_suffix(".ok").touch()\n')
             text = (ROOT / 'houdini.bat').read_text(encoding='utf-8')
             text = text.replace('@HOUDINI_EXE@', sys.executable)
             text = text.replace('@HOUDINI_USER_PREF_DIR@', str(root))
-            text = text.replace('@HVENVLOADER@', str(root))
+            text = text.replace('@HVENVLOADER@', str(ROOT))
             launcher = root / 'houdini.bat'
             launcher.write_text(text)
             env = os.environ.copy()

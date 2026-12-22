@@ -775,12 +775,34 @@ def _toml_string(value):
     return json.dumps(value)
 
 
-def _write_text(path, text, overwrite):
-    path = Path(path)
-    if path.exists() and not overwrite:
-        raise FileExistsError("{} already exists.".format(path))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+def _write_nvhp_scaffold(root, files, overwrite):
+    # Validate the whole layout before changing even the first file. The parent
+    # was chosen by the user, but no part of the generated tree may redirect us.
+    if _is_directory_link(root) or (root.exists() and not root.is_dir()):
+        raise ValueError("Unsafe NVHP project directory: {}".format(root))
+    if not overwrite and root.exists() and any(root.iterdir()):
+        raise FileExistsError("{} already exists and is not empty.".format(root))
+    for path in files:
+        parent = root
+        for part in path.relative_to(root).parts[:-1]:
+            parent /= part
+            if _is_directory_link(parent) or (parent.exists() and not parent.is_dir()):
+                raise ValueError("Unsafe NVHP directory: {}".format(parent))
+        if _is_directory_link(path) or (path.exists() and not path.is_file()):
+            raise ValueError("Unsafe NVHP file: {}".format(path))
+
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root, prefix=".create-") as staging:
+        replacements = []
+        for index, (path, text) in enumerate(files.items()):
+            # Empty scaffolding is only a placeholder, never a reason to erase code.
+            if not text and path.exists():
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            staged = Path(staging) / str(index)
+            staged.write_text(text, encoding="utf-8")
+            replacements.append((staged, path))
+        _publish_staged_paths(replacements)
 
 
 def _pyproject_text(project_name, package_name, version, description, requires_python, subdirs):
@@ -862,25 +884,10 @@ def create_houdini_package(
         raise ValueError("Project name is required.")
     if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]*$", project_name):
         raise ValueError("Project name can contain letters, numbers, '.', '_', and '-' only.")
-    if root_path.exists() and any(root_path.iterdir()) and not overwrite:
-        raise FileExistsError("{} already exists and is not empty.".format(root_path))
-
-    root_path.mkdir(parents=True, exist_ok=True)
-    package_path.mkdir(parents=True, exist_ok=True)
-
-    _write_text(
-        root_path / "pyproject.toml",
-        _pyproject_text(
-            project_name,
-            package_name,
-            version.strip() or "0.1.0",
-            description.strip(),
-            requires_python.strip() or ">=3.10",
-            subdirs,
-        ),
-        overwrite,
-    )
-    _write_text(package_path / "__init__.py", "", overwrite)
+    subdirs = list(subdirs)
+    for name in subdirs:
+        if not Path(name).parts or Path(name).anchor or ".." in Path(name).parts:
+            raise ValueError("Invalid NVHP subdirectory: {}".format(name))
 
     houdini_package = {
         "hpath": "${}".format(env_var),
@@ -890,20 +897,20 @@ def create_houdini_package(
             }
         ],
     }
-    _write_text(
-        package_path / "hpackage.json",
-        json.dumps(houdini_package, indent=4) + "\n",
-        overwrite,
-    )
-
+    files = {
+        root_path / "pyproject.toml": _pyproject_text(
+            project_name, package_name, version.strip() or "0.1.0",
+            description.strip(), requires_python.strip() or ">=3.10", subdirs,
+        ),
+        package_path / "__init__.py": "",
+        package_path / "hpackage.json": json.dumps(houdini_package, indent=4) + "\n",
+    }
     for subdir in subdirs:
-        subdir_path = package_path / subdir
-        subdir_path.mkdir(parents=True, exist_ok=True)
-        _write_text(subdir_path / ".gitkeep", "", overwrite)
+        files[package_path / subdir / ".gitkeep"] = ""
 
     if include_readme:
-        _write_text(root_path / "README.md", _readme_text(project_name, package_name), overwrite)
-
+        files[root_path / "README.md"] = _readme_text(project_name, package_name)
+    _write_nvhp_scaffold(root_path, files, overwrite)
     return root_path
 
 
@@ -1007,8 +1014,8 @@ def create_houdini_package_tool():
             self.include_readme_check.setChecked(True)
             self.overwrite_check = QtWidgets.QCheckBox("Overwrite existing files")
             self.overwrite_check.setToolTip(
-                "Allow generated files to replace files with the same names in an existing "
-                "project folder."
+                "Replace pyproject.toml, hpackage.json and the selected README. "
+                "Preserve existing __init__.py and .gitkeep files."
             )
             layout.addWidget(self.include_readme_check)
             layout.addWidget(self.overwrite_check)

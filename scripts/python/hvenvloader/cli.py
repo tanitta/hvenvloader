@@ -166,7 +166,7 @@ def _cmd_nvhp_create(args):
             include_readme=not args.no_readme,
             overwrite=args.force,
         )
-    except (ValueError, FileExistsError) as exc:
+    except (ValueError, OSError) as exc:
         print("error: {}".format(exc), file=sys.stderr)
         return 1
 
@@ -328,7 +328,10 @@ def build_parser():
         ),
     )
     create_parser.add_argument("--no-readme", action="store_true", help="Do not create README.md.")
-    create_parser.add_argument("--force", action="store_true", help="Overwrite existing generated files.")
+    create_parser.add_argument(
+        "--force", action="store_true",
+        help="Replace pyproject.toml, hpackage.json and the selected README. Preserve __init__.py.",
+    )
     create_parser.add_argument("--sync", action="store_true", help="Run uv sync in the created project.")
     create_parser.set_defaults(func=_cmd_nvhp_create)
 

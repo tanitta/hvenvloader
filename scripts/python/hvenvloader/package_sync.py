@@ -1,4 +1,4 @@
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import locale
@@ -11,6 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlparse
+from uuid import uuid4
 
 
 LEGACY_EDITABLE_PACKAGE_DIR_NAME = "_hvenvloader_houdini_packages"
@@ -135,15 +136,33 @@ def _check_file_destination(path):
         raise ValueError("Expected a regular file at {}".format(path))
 
 
+@contextmanager
+def _staging_directory(parent, prefix):
+    if os.name != "nt":
+        with tempfile.TemporaryDirectory(dir=parent, prefix=prefix) as staging:
+            yield Path(staging)
+        return
+
+    # Python 3.13+ creates TemporaryDirectory with a private Windows ACL.
+    # Renamed children keep those permissions, so a sync run as administrator
+    # can lock out the normal launcher. Inherit the destination ACL instead.
+    staging = parent / (prefix + uuid4().hex)
+    staging.mkdir()
+    try:
+        yield staging
+    finally:
+        shutil.rmtree(staging)
+
+
 def _update_files(directory, changes):
     """Stage each write beside its destination, rolling back the set on error."""
     if not changes:
         return
     for path in changes:
         _check_file_destination(path)
-    with tempfile.TemporaryDirectory(dir=directory, prefix=".hvenv-") as staging, ExitStack() as undo:
+    with _staging_directory(directory, ".hvenv-") as staging, ExitStack() as undo:
         for index, (path, data) in enumerate(changes.items()):
-            staged = Path(staging) / str(index)
+            staged = staging / str(index)
             if data is not None:
                 staged.write_bytes(data)
             if path.exists():
@@ -272,9 +291,9 @@ def _replace_overlay(path, packages):
         return
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".overlay-") as staging:
-        staged = Path(staging) / "new"
-        previous = Path(staging) / "old"
+    with _staging_directory(path.parent, ".overlay-") as staging:
+        staged = staging / "new"
+        previous = staging / "old"
         for package in packages:
             try:
                 _sync_editable_package(staged, package)

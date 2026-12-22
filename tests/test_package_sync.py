@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -58,6 +59,33 @@ class PackageSyncTest(unittest.TestCase):
             encoding="utf-8",
         )
         return package_dir, package_json, dist_info_path
+
+    @unittest.skipUnless(os.name == "nt", "Windows ACL inheritance")
+    def test_sync_inherits_project_permissions_on_windows(self):
+        self._add_editable_package()
+        site = self.site_packages_path
+        overlay = self.editable_package_path
+        # Give only the current user a recognizable ACE in the test project.
+        # The surrounding TemporaryDirectory already has a private ACL.
+        sid = subprocess.check_output(
+            ["powershell.exe", "-NoProfile", "-Command",
+             "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"]
+        ).decode("ascii").strip()
+        subprocess.run(
+            ["icacls", self.root_path, "/grant", f"*{sid}:(OI)(CI)(M)"],
+            check=True, capture_output=True,
+        )
+        for _ in range(2):
+            package_sync.sync_houdini_package_jsons(site, overlay)
+        for path in (overlay, overlay / "SomePackage.json", site / package_sync.PYTHON_PATHS_NAME):
+            with self.subTest(path=path):
+                inherited = subprocess.check_output(
+                    ["powershell.exe", "-NoProfile", "-Command",
+                     "(Get-Acl -LiteralPath $env:TEST_ACL_PATH).GetAccessRules("
+                     "$false, $true, [Security.Principal.SecurityIdentifier]).IdentityReference.Value"],
+                    env=dict(os.environ, TEST_ACL_PATH=str(path)),
+                )
+                self.assertIn(sid, inherited.decode("ascii").splitlines())
 
     def test_regular_package_json_stays_next_to_installed_package(self):
         package_dir = self.site_packages_path / "SomePackage"

@@ -1123,7 +1123,7 @@ def _copy_python_sources_for_export(source_root, destination_root):
 
 
 def _publish_staged_paths(replacements, finalize=None):
-    """Move finished files into place, keeping backups until the whole set succeeds."""
+    """Replace or remove (staged=None) paths, keeping backups until finalize succeeds."""
     backups = []
     installed = []
     try:
@@ -1132,8 +1132,9 @@ def _publish_staged_paths(replacements, finalize=None):
                 backup = destination.with_name(".{}.{}.backup".format(destination.name, uuid.uuid4().hex))
                 destination.rename(backup)
                 backups.append((backup, destination))
-            staged.rename(destination)
-            installed.append((staged, destination))
+            if staged is not None:
+                staged.rename(destination)
+                installed.append((staged, destination))
         if finalize is not None:
             finalize()
     except Exception:
@@ -1705,7 +1706,6 @@ def remove_local_houdini_package(project_root, package_name, force=False):
                 )
         except KeyError:
             raise RuntimeError("Managed junction record has no source directory.")
-        _remove_directory_link(package_dir)
     elif mode == "copy" and os.path.lexists(package_dir):
         if _is_directory_link(package_dir) or not package_dir.is_dir():
             raise RuntimeError(
@@ -1713,14 +1713,14 @@ def remove_local_houdini_package(project_root, package_name, force=False):
                     package_dir
                 )
             )
-        shutil.rmtree(str(package_dir))
     elif mode not in LOCAL_PACKAGE_DIRECTORY_MODES:
         raise RuntimeError("Unknown managed package directory mode: {}".format(mode))
 
-    if package_json.exists():
-        package_json.unlink()
+    removals = [(None, package_json)]
+    if mode in ("copy", "junction"):
+        removals.append((None, package_dir))
     del state["packages"][package_name]
-    _write_local_package_state(project_root, state)
+    _publish_staged_paths(removals, lambda: _write_local_package_state(project_root, state))
     return paths
 
 

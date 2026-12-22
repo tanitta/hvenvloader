@@ -182,6 +182,21 @@ class LocalPackageManagementTest(unittest.TestCase):
         self.assertEqual(installed["package_json"].read_text(), self.package_json_text)
         self.assertTrue(self.source_dir.is_dir())
 
+    def test_remove_restores_package_if_record_update_fails(self):
+        for mode in ("copy", "junction"):
+            with self.subTest(mode=mode):
+                installed = tools.install_local_houdini_package(
+                    self.project_root, self.source_dir, self.source_json, directory_mode=mode
+                )
+                with patch.object(tools, "_write_local_package_state", side_effect=OSError):
+                    with self.assertRaises(OSError):
+                        tools.remove_local_houdini_package(self.project_root, "SomePackage")
+                self.assertTrue(installed["package_dir"].is_dir())
+                self.assertEqual(installed["package_json"].read_text(), self.package_json_text)
+                self.assertTrue(tools.local_package_status(self.project_root, "SomePackage")["managed"])
+                tools.remove_local_houdini_package(self.project_root, "SomePackage")
+                self.assertTrue(self.source_json.is_file())
+
     def test_package_parent_redirect_cannot_delete_originals(self):
         source_json = self.source_dir.parent / self.source_json.name
         self.source_json.rename(source_json)

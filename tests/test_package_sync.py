@@ -101,6 +101,19 @@ class PackageSyncTest(unittest.TestCase):
         self.assertFalse(overlay.exists())
         self.assertEqual(other.read_text(), "keep")
 
+    def test_editable_does_not_load_alongside_an_unmanaged_regular_json(self):
+        _, data, _ = self._add_editable_package()
+        site = self.site_packages_path
+        stale = site / "SomePackage.json"
+        stale.write_text('{"env":[{"OLD":"value"}]}')
+        with self.assertRaisesRegex(FileExistsError, "SomePackage.json"):
+            package_sync.sync_houdini_package_jsons(site, self.editable_package_path)
+        self.assertEqual(stale.read_text(), '{"env":[{"OLD":"value"}]}')
+        self.assertFalse(self.editable_package_path.exists())
+        stale.rename(stale.with_suffix(".backup"))
+        package_sync.sync_houdini_package_jsons(site, self.editable_package_path)
+        self.assertEqual((self.editable_package_path / stale.name).read_text(), data)
+
     def test_regular_sync_preserves_modified_and_unmanaged_files(self):
         site = self.site_packages_path
         package = site / "Widget"

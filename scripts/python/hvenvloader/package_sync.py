@@ -164,7 +164,7 @@ def _regular_state(site):
     return state
 
 
-def _sync_regular_packages(site):
+def _sync_regular_packages(site, editable_packages=()):
     """Reconcile only the JSON files that we wrote into this environment."""
     previous = _regular_state(site)
     sources = {
@@ -197,6 +197,20 @@ def _sync_regular_packages(site):
         current[name] = hashlib.sha256(data).hexdigest()
         if data != installed:
             changes[path] = data
+
+    # Houdini processes both files even when their basenames are identical.
+    # Only allow a switch when the previous JSON is absent or queued for removal.
+    for package in editable_packages:
+        path = site / (package.name + ".json")
+        if path in changes and changes[path] is None:
+            continue
+        if path in changes or os.path.lexists(path):
+            raise FileExistsError(
+                "Editable NVHP {} conflicts with a regular package JSON at {}. "
+                "Check the regular installation or move the old JSON out of site-packages.".format(
+                    package, path
+                )
+            )
 
     if current != previous or changes:
         _update_regular_files(site, changes, current)
@@ -396,7 +410,7 @@ def sync_houdini_package_jsons(site_packages_path, editable_package_path=None):
 
     paths, packages = _discover_editables(site_packages_path)
     _remove_legacy_editable_package_dir(site_packages_path)
-    _sync_regular_packages(site_packages_path)
+    _sync_regular_packages(site_packages_path, packages if editable_package_path is not None else ())
     if editable_package_path is not None:
         _replace_overlay(Path(editable_package_path), packages)
         _remove_stale_editable_bootstrap_json(site_packages_path)

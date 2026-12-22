@@ -12,6 +12,7 @@ import argparse
 import os
 import sys
 
+from .launcher import check_launcher_target, write_launcher
 from .project import python_version_tag, uv_init_args, uv_sync_args
 from .tools import (
     DEFAULT_HOUDINI_SUBDIRS,
@@ -21,7 +22,6 @@ from .tools import (
     _uv_failure_hint,
     create_houdini_package,
     export_nvhp,
-    launcher_path,
     run_uv,
 )
 
@@ -39,33 +39,13 @@ def _resolve_hvenvloader_root(override):
         return Path(__file__).resolve().parents[3]
 
 
-def generate_launcher_cli(root_path, hvenvloader_root=None):
+def generate_launcher_cli(root_path, hvenvloader_root=None, *, force=False, version=None):
     """Write the project launcher without a running Houdini session."""
-    import stat as stat_module
-    from pathlib import Path
-
-    from .tools import launcher_name, launcher_template_path
-
-    root_path = Path(root_path)
-    launcher_file_name = launcher_name()
-    if hvenvloader_root is None:
-        hvenvloader_root = _resolve_hvenvloader_root(None)
-
-    template_path = launcher_template_path(hvenvloader_root, launcher_file_name)
-    text = template_path.read_text(encoding="utf-8")
-    houdini_exe = os.environ.get("HVENVLOADER_HOUDINI_EXE") or sys.executable
-    text = text.replace("@HOUDINI_EXE@", houdini_exe)
-    text = text.replace("@HOUDINI_USER_PREF_DIR@", os.environ.get("HOUDINI_USER_PREF_DIR") or "")
-    text = text.replace("@HVENVLOADER@", str(hvenvloader_root))
-
-    output_path = root_path / launcher_file_name
-    newline = "\r\n" if launcher_file_name == "houdini.bat" else "\n"
-    output_path.write_text(text, encoding="utf-8", newline=newline)
-    if launcher_file_name == "houdini.sh":
-        output_path.chmod(
-            output_path.stat().st_mode | stat_module.S_IXUSR | stat_module.S_IXGRP | stat_module.S_IXOTH
-        )
-    return output_path
+    return write_launcher(
+        root_path, _resolve_hvenvloader_root(hvenvloader_root),
+        os.environ.get("HVENVLOADER_HOUDINI_EXE"), os.environ.get("HOUDINI_USER_PREF_DIR"),
+        overwrite=force, version=version,
+    )
 
 
 def _run_uv_cli(args, cwd, *, managed=True):
@@ -99,9 +79,11 @@ def _require_dir(path_arg, label):
     return root_path
 
 
-def _write_launcher_cli(root_path, hvenvloader_root):
+def _write_launcher_cli(root_path, args):
     try:
-        written_path = generate_launcher_cli(root_path, hvenvloader_root=hvenvloader_root)
+        written_path = generate_launcher_cli(
+            root_path, args.hvenvloader, force=args.force, version=getattr(args, "python", None)
+        )
     except Exception as exc:
         print("error: failed to write launcher: {}".format(exc), file=sys.stderr)
         return None
@@ -115,6 +97,15 @@ def _cmd_init(args):
         return 1
 
     version = args.python or (python_version_tag() if args.init else None)
+
+    if args.launcher:
+        try:
+            _, version = check_launcher_target(
+                root_path, os.environ.get("HVENVLOADER_HOUDINI_EXE"), args.force, version
+            )
+        except (OSError, ValueError) as exc:
+            print("error: {}".format(exc), file=sys.stderr)
+            return 1
 
     pyproject_path = root_path / "pyproject.toml"
     if args.init:
@@ -140,7 +131,7 @@ def _cmd_init(args):
             return exit_code
 
     if args.launcher:
-        if _write_launcher_cli(root_path, args.hvenvloader) is None:
+        if _write_launcher_cli(root_path, args) is None:
             return 1
 
     if not (args.init or args.sync or args.launcher):
@@ -204,7 +195,7 @@ def _cmd_launcher_write(args):
     if root_path is None:
         return 1
 
-    if _write_launcher_cli(root_path, args.hvenvloader) is None:
+    if _write_launcher_cli(root_path, args) is None:
         return 1
     return 0
 

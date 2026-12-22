@@ -85,14 +85,15 @@ class CliCommandTests(unittest.TestCase):
             with patch.object(tools.platform, 'system', return_value=system), \
                  patch.object(tools, '_hvenvloader_root', return_value=templates), \
                  patch.object(tools, '_hou', return_value=hou), \
-                 patch.dict(os.environ, HOUDINI_USER_PREF_DIR='C:/fake/pref'):
+                 patch.dict(os.environ, HOUDINI_USER_PREF_DIR='C:/fake/pref',
+                            HVENVLOADER_HOUDINI_EXE=sys.executable):
                 for use_custom in (False, True, False):
                     if use_custom:
                         custom.write_text('custom\n' + tokens, encoding='utf-8')
                     elif custom.exists():
                         custom.unlink()
-                    for generate in (lambda: tools.generate_launcher(project),
-                                     lambda: generate_launcher_cli(project, templates)):
+                    for generate in (lambda: tools.generate_launcher(project, overwrite=True),
+                                     lambda: generate_launcher_cli(project, templates, force=True)):
                         written = generate()
                         self.assertEqual(written, project / name)
                         text = written.read_text(encoding='utf-8')
@@ -127,18 +128,14 @@ class CliCommandTests(unittest.TestCase):
 
     def test_generate_launcher_cli(self):
         with tempfile.TemporaryDirectory(prefix="hvenv cli ") as directory:
-            os.environ["HVENVLOADER_HOUDINI_EXE"] = "C:/fake/houdini.exe"
-            os.environ["HOUDINI_USER_PREF_DIR"] = "C:/fake/pref"
-            try:
+            with patch.dict(os.environ, HVENVLOADER_HOUDINI_EXE=sys.executable,
+                            HOUDINI_USER_PREF_DIR="C:/fake/pref"):
                 written = generate_launcher_cli(directory)
-            finally:
-                os.environ.pop("HVENVLOADER_HOUDINI_EXE", None)
-                os.environ.pop("HOUDINI_USER_PREF_DIR", None)
 
             name = "houdini.bat" if os.name == "nt" else "houdini.sh"
             self.assertEqual(written, Path(directory) / name)
             text = written.read_text(encoding="utf-8")
-            self.assertIn("C:/fake/houdini.exe", text)
+            self.assertIn(sys.executable, text)
             self.assertIn("C:/fake/pref", text)
             self.assertNotIn("@HOUDINI_EXE@", text)
 

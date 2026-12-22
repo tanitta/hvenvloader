@@ -95,7 +95,7 @@ class LauncherArgsTests(unittest.TestCase):
                     for include_job, job, expected in cases:
                         with self.subTest(custom=custom, include_job=include_job, job=job):
                             hou.getenv.side_effect = {'JOB': job}.get
-                            tools.generate_launcher(root, include_job=include_job)
+                            tools.generate_launcher(root, include_job=include_job, overwrite=True)
 
                             completed = subprocess.run(
                                 command, env=env, capture_output=True, timeout=10,

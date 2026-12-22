@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from .launcher import launcher_name, launcher_path, launcher_template_path, write_launcher
 from .project import check_venv, python_version_tag, uv_init_args, uv_sync_args
 
 
@@ -134,75 +135,13 @@ def _hvenvloader_root():
     return Path(hou.text.expandString(package_path))
 
 
-def launcher_name():
-    if platform.system() == "Windows":
-        return "houdini.bat"
-    return "houdini.sh"
-
-
-def launcher_path(root_path):
-    return Path(root_path) / launcher_name()
-
-
-def launcher_template_path(hvenvloader_root, name):
-    root = Path(hvenvloader_root)
-    if name in ("houdini.bat", "houdini.sh"):
-        custom = root / ("houdini.user" + Path(name).suffix)
-        if custom.is_file():
-            return custom
-    return root / name
-
-
-def _windows_job_preamble(job):
-    if '"' in job or any(ord(character) < 32 for character in job):
-        raise ValueError("$JOB contains characters that cannot be written as a Windows path.")
-
-    preamble = "@setlocal EnableExtensions DisableDelayedExpansion\n"
-    assignment = '@set "JOB={}"\n'.format(job.replace("%", "%%"))
-    if job.isascii():
-        return preamble + assignment
-
-    # cmd reads batch lines in the active code page. Switch only for the UTF-8 value.
-    chcp = r'"%SystemRoot%\System32\chcp.com"'
-    return (
-        preamble
-        + '@set "HVENVLOADER_JOB_CODE_PAGE="\n'
-        + (
-            f'''@for /f "tokens=2 delims=:" %%C in ('{chcp}') '''
-            'do @set "HVENVLOADER_JOB_CODE_PAGE=%%C"\n'
-        )
-        + f"@{chcp} 65001 >nul\n"
-        + assignment
-        + f"@if defined HVENVLOADER_JOB_CODE_PAGE @{chcp} %HVENVLOADER_JOB_CODE_PAGE% >nul\n"
-        + '@set "HVENVLOADER_JOB_CODE_PAGE="\n'
-    )
-
-
-def generate_launcher(root_path, *, include_job=False):
-    root_path = Path(root_path)
-    current_launcher_name = launcher_name()
-
-    hvenvloader_root = _hvenvloader_root()
-    template_path = launcher_template_path(hvenvloader_root, current_launcher_name)
-    text = template_path.read_text(encoding="utf-8")
-    text = text.replace("@HOUDINI_EXE@", sys.executable)
+def generate_launcher(root_path, *, include_job=False, overwrite=False):
     hou = _hou()
-    text = text.replace("@HOUDINI_USER_PREF_DIR@", hou.getenv("HOUDINI_USER_PREF_DIR") or "")
-    text = text.replace("@HVENVLOADER@", str(hvenvloader_root))
-
-    if include_job and current_launcher_name == "houdini.bat":
-        job = hou.getenv("JOB")
-        if job:
-            text = _windows_job_preamble(job) + text
-
-    output_launcher_path = root_path / current_launcher_name
-    newline = "\r\n" if current_launcher_name == "houdini.bat" else "\n"
-    output_launcher_path.write_text(text, encoding="utf-8", newline=newline)
-
-    if current_launcher_name == "houdini.sh":
-        output_launcher_path.chmod(output_launcher_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-
-    return output_launcher_path
+    return write_launcher(
+        root_path, _hvenvloader_root(), sys.executable, hou.getenv("HOUDINI_USER_PREF_DIR"),
+        job=hou.getenv("JOB") if include_job else None,
+        version=python_version_tag(), overwrite=overwrite,
+    )
 
 
 def _uv_subprocess_env():
@@ -786,7 +725,8 @@ def init_project_tool():
                 return
 
             output_launcher_path = launcher_path(root_path)
-            if write_launcher and output_launcher_path.exists():
+            overwrite = write_launcher and output_launcher_path.exists()
+            if overwrite:
                 answer = QtWidgets.QMessageBox.question(
                     self,
                     "Init Project",
@@ -806,7 +746,7 @@ def init_project_tool():
                     return
                 if write_launcher:
                     written_launcher_path = generate_launcher(
-                        root_path, include_job=self.include_job_check.isChecked()
+                        root_path, include_job=self.include_job_check.isChecked(), overwrite=overwrite
                     )
                     self._append_output("Wrote launcher: {}\n".format(written_launcher_path))
             except Exception as exc:
@@ -2254,10 +2194,19 @@ def uv_tool():
 
         def _write_launcher(self):
             try:
-                launcher_path = generate_launcher(self._project_root())
+                root = self._project_root()
+                output = launcher_path(root)
+                overwrite = output.exists()
+                if overwrite:
+                    answer = QtWidgets.QMessageBox.question(
+                        self, "uv", "Overwrite existing launcher?\n{}".format(output)
+                    )
+                    if answer != _message_box_button(QtWidgets, "Yes"):
+                        return
+                written = generate_launcher(root, overwrite=overwrite)
             except Exception as exc:
                 self._append_output(str(exc))
                 return
-            self._append_output("Wrote launcher: {}\n".format(launcher_path))
+            self._append_output("Wrote launcher: {}\n".format(written))
 
     _exec_dialog(Dialog(_dialog_parent()))

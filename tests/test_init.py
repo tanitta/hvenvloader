@@ -33,6 +33,36 @@ class InitTests(unittest.TestCase):
             self.assertEqual(cli.main(["init", root, "--no-init", "--no-sync", "--no-launcher"]), 2)
             self.assertEqual(list(Path(root).iterdir()), [])
 
+    def test_launcher_commands_require_explicit_replacement(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, HVENVLOADER_HOUDINI_EXE=sys.executable
+        ):
+            output = tools.launcher_path(directory)
+            for command in (["init", directory, "--launcher"], ["launcher", "write", directory]):
+                output.write_text("custom")
+                self.assertEqual(cli.main(command), 1)
+                self.assertEqual(output.read_text(), "custom")
+                self.assertEqual(cli.main(command + ["--force"]), 0)
+                self.assertIn(sys.executable, output.read_text(encoding="utf-8"))
+
+    def test_preflight_failure_leaves_new_project_untouched(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(cli, "_run_uv_cli") as run:
+            for invalid in ("", str(Path(directory) / "missing.exe")):
+                with patch.dict(os.environ, HVENVLOADER_HOUDINI_EXE=invalid):
+                    self.assertEqual(cli.main(["init", directory]), 1)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+            run.assert_not_called()
+
+    def test_rejects_python_mismatch_before_uv_runs(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(cli, "_run_uv_cli") as run:
+            executable = Path(directory) / "houdini.exe"
+            executable.touch(mode=0o755)
+            (Path(directory) / "hython3.13.exe").touch()
+            with patch.dict(os.environ, HVENVLOADER_HOUDINI_EXE=str(executable)):
+                self.assertEqual(cli.main(["init", directory, "--python", "3.11"]), 1)
+            run.assert_not_called()
+            self.assertFalse(tools.launcher_path(directory).exists())
+
     @unittest.skipUnless(shutil.which("uv"), "requires uv")
     def test_nested_init_and_workspace_sync_use_local_python(self):
         version = project.python_version_tag()

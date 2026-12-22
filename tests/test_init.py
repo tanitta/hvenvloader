@@ -79,6 +79,12 @@ class InitTests(unittest.TestCase):
                 with patch.dict(os.environ, UV_OFFLINE="1", UV_PYTHON_DOWNLOADS="never",
                                 UV_PROJECT_ENVIRONMENT=str(parent / ".other")):
                     code = cli.main(["init", str(child), "--no-package", "--no-launcher", "--python", version])
+                    self.assertEqual(code, 0)
+                    code = cli.main([
+                        "uv", str(child), "run", "--no-sync", "python", "-I", "-c",
+                        "import sys; from pathlib import Path; "
+                        "assert Path(sys.prefix).resolve() == Path('.venv').resolve()",
+                    ])
                 self.assertEqual(code, 0)
                 self.assertEqual(config.read_text(), contents)
                 self.assertFalse((parent / ".venv").exists())

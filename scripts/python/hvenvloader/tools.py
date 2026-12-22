@@ -204,7 +204,13 @@ def _decode_completed_process_output(result):
 
 def run_uv(args, cwd, *, managed=True):
     env = _uv_subprocess_env()
-    if managed:
+    # Keep ordinary CLI operations on the same environment as the shelf. Allow
+    # an explicit uv project or script selection to control its own environment.
+    redirect = {"--project", "--directory", "--script", "--active", "--no-project", "--isolated"}
+    if managed or (
+        (Path(cwd) / "pyproject.toml").is_file()
+        and not any(str(arg).split("=", 1)[0] in redirect for arg in args)
+    ):
         env.pop("UV_PROJECT", None)
         # uv otherwise resolves a relative .venv against the workspace root.
         env["UV_PROJECT_ENVIRONMENT"] = str(Path(cwd).resolve() / ".venv")
@@ -215,7 +221,7 @@ def run_uv(args, cwd, *, managed=True):
         capture_output=True,
         check=False,
     )
-    if managed and args[0] == "sync" and result.returncode == 0:
+    if managed and args and args[0] == "sync" and result.returncode == 0:
         version = args[args.index("--python") + 1] if "--python" in args else None
         check_venv(cwd, version)
     return _decode_completed_process_output(result)

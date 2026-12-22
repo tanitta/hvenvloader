@@ -1418,9 +1418,19 @@ def _managed_package_record(state, name):
     return state["packages"].get(name)
 
 
+def _unconfirmed_target(packages_dir, record):
+    # Legacy records did not distinguish a local directory from an unknown
+    # link target. A new, explicitly local installation records null.
+    if record and "packages_link_target" not in record and _is_directory_link(packages_dir):
+        return packages_dir.resolve()
+    return None
+
+
 def _check_managed_package_parent(packages_dir, record):
     # Normal project directories can be moved as a unit. For a shared packages
     # junction, only the target selected at installation time is managed.
+    if _unconfirmed_target(packages_dir, record) is not None:
+        raise ValueError("Use Confirm Location in Manage Regular Packages for this legacy installation.")
     target = record.get("packages_link_target")
     expected = Path(target) if target else packages_dir.parent.resolve() / packages_dir.name
     if packages_dir.resolve() != expected:
@@ -1550,6 +1560,7 @@ def local_package_status(project_root, package_name, source_dir=None, package_js
         **paths,
         "managed": record is not None,
         "record": record,
+        "unconfirmed_target": _unconfirmed_target(paths["packages_dir"], record),
         "directory_state": directory_state,
         "link_target": link_target,
         "source_matches_link": source_matches_link,
@@ -1621,8 +1632,35 @@ def _check_installed_directory(package_dir, record):
             expected = _copy_digest(source, source=True)
         if _copy_digest(package_dir) != expected:
             raise ValueError("Managed copy differs from its original. Move it aside first: {}".format(package_dir))
+        return expected
     elif mode != "none":
         raise ValueError("Unknown managed package directory mode: {}".format(mode))
+
+
+def confirm_local_package_location(project_root, package_name, expected_target):
+    """Bind one pre-tracking installation to the shared location shown to the user."""
+    package_name = _validate_local_package_name(package_name)
+    paths = _local_package_paths(project_root, package_name)
+    state = _read_local_package_state(project_root)
+    record = _managed_package_record(state, package_name)
+    target = _unconfirmed_target(paths["packages_dir"], record)
+    if target is None or target != Path(expected_target) or not target.is_dir():
+        raise ValueError("The legacy package location is missing or has changed. Refresh and retry.")
+
+    installed_json = target / paths["package_json"].name
+    if (_is_directory_link(installed_json) or not installed_json.is_file()
+            or installed_json == Path(record["source_json"])
+            or _file_sha256(installed_json) != record.get("json_sha256")):
+        raise ValueError("Cannot verify the managed package JSON: {}".format(installed_json))
+    directory = target / package_name
+    if os.path.lexists(directory):
+        verified_digest = _check_installed_directory(directory, record)
+        if record["directory_mode"] == "copy":
+            record["copy_sha256"] = verified_digest
+            record["copy_identity"] = _copy_identity(directory)
+    record["packages_link_target"] = str(target)
+    _check_managed_package_parent(paths["packages_dir"], record)
+    _write_local_package_state(project_root, state)
 
 
 def install_local_houdini_package(
@@ -1732,8 +1770,9 @@ def install_local_houdini_package(
         if directory_mode == "copy":
             new_record["copy_sha256"] = _copy_digest(staged_dir)
             new_record["copy_identity"] = _copy_identity(staged_dir)
-        if _is_directory_link(packages_dir):
-            new_record["packages_link_target"] = str(packages_dir.resolve())
+        new_record["packages_link_target"] = (
+            str(packages_dir.resolve()) if _is_directory_link(packages_dir) else None
+        )
         state["packages"][package_name] = new_record
         _publish_staged_paths(replacements, lambda: _write_local_package_state(project_root, state))
 
@@ -1844,6 +1883,10 @@ def manage_local_packages_tool():
             self.install_button = actions.addButton(
                 "Install / Update", _dialog_button_role(QtWidgets, "ActionRole")
             )
+            self.confirm_button = actions.addButton(
+                "Confirm Location", _dialog_button_role(QtWidgets, "ActionRole")
+            )
+            self.confirm_button.clicked.connect(self._confirm_location)
             self.remove_button = actions.addButton(
                 "Remove Managed", _dialog_button_role(QtWidgets, "DestructiveRole")
             )
@@ -1947,6 +1990,9 @@ def manage_local_packages_tool():
 
         def _refresh(self):
             package_name = self.name_edit.text().strip()
+            self.confirm_button.setVisible(False)
+            self.install_button.setEnabled(True)
+            self.unconfirmed_target = None
             if not package_name:
                 self.status_text.setPlainText(
                     "Select a package directory. Valid package JSON files in its root are detected automatically."
@@ -1982,8 +2028,34 @@ def manage_local_packages_tool():
                 )
             if self.mode_combo.currentData() == "none" and status["directory_state"] == "missing":
                 lines.append("WARNING: None mode requires the package directory to exist.")
+            self.unconfirmed_target = status["unconfirmed_target"]
+            if self.unconfirmed_target is not None:
+                lines.append("Confirm the original shared packages directory: {}".format(self.unconfirmed_target))
+                self.confirm_button.setVisible(True)
+                self.install_button.setEnabled(False)
             self.status_text.setPlainText("\n".join(lines))
-            self.remove_button.setEnabled(status["managed"])
+            self.remove_button.setEnabled(status["managed"] and self.unconfirmed_target is None)
+
+        def _confirm_location(self):
+            target = self.unconfirmed_target
+            if target is None:
+                return
+            name = self.name_edit.text().strip()
+            yes = _message_box_button(QtWidgets, "Yes")
+            no = _message_box_button(QtWidgets, "No")
+            answer = QtWidgets.QMessageBox.question(
+                self, "Manage Regular Packages",
+                "Was {} originally installed in this shared directory?\n\n{}\n\n"
+                "Confirmation allows future updates and removal at this location.".format(name, target),
+                yes | no, no,
+            )
+            if answer != yes:
+                return
+            try:
+                confirm_local_package_location(self.root_edit.text(), name, target)
+            except Exception as exc:
+                QtWidgets.QMessageBox.critical(self, "Manage Regular Packages", str(exc))
+            self._refresh()
 
         def _install(self):
             try:

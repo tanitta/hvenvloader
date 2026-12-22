@@ -294,6 +294,49 @@ class LocalPackageManagementTest(unittest.TestCase):
         self.assertTrue(self.source_dir.is_dir())
         self.assertTrue(source_json.is_file())
 
+    def test_legacy_shared_package_can_be_confirmed_updated_and_removed(self):
+        shared = self.project_root.parent / "shared"
+        shared.mkdir()
+        tools._create_directory_junction(shared, self.project_root / "packages")
+        installed = self._install_copy()
+        state = tools._read_local_package_state(self.project_root)
+        record = state["packages"]["SomePackage"]
+        for key in ("packages_link_target", "copy_sha256", "copy_identity"):
+            del record[key]
+        tools._write_local_package_state(self.project_root, state)
+        status = tools.local_package_status(self.project_root, "SomePackage")
+        self.assertEqual(status["unconfirmed_target"], shared.resolve())
+        with self.assertRaisesRegex(ValueError, "Confirm Location"):
+            tools.remove_local_houdini_package(self.project_root, "SomePackage")
+        with self.assertRaisesRegex(ValueError, "Confirm Location"):
+            self._install_copy()
+        with self.assertRaisesRegex(ValueError, "changed"):
+            tools.confirm_local_package_location(self.project_root, "SomePackage", self.source_dir)
+        installed_json = shared / self.source_json.name
+        installed_json.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "verify"):
+            tools.confirm_local_package_location(self.project_root, "SomePackage", shared.resolve())
+        self.assertEqual(tools._read_local_package_state(self.project_root), state)
+        installed_json.write_text(self.package_json_text)
+        tools.confirm_local_package_location(self.project_root, "SomePackage", status["unconfirmed_target"])
+        self.assertIsNone(tools.local_package_status(self.project_root, "SomePackage")["unconfirmed_target"])
+        self.assertTrue(installed.is_dir())
+        (self.source_dir / "updated").touch()
+        self._install_copy()
+        self.assertTrue((installed / "updated").is_file())
+        tools.remove_local_houdini_package(self.project_root, "SomePackage")
+        self.assertEqual(list(shared.iterdir()), [])
+
+    def test_new_installation_cannot_be_rebound_as_legacy(self):
+        self._install_copy()
+        packages = self.project_root / "packages"
+        shared = packages.with_name("moved")
+        packages.rename(shared)
+        tools._create_directory_junction(shared, packages)
+        with self.assertRaises(ValueError):
+            tools.confirm_local_package_location(self.project_root, "SomePackage", shared.resolve())
+        self.assertTrue((shared / "SomePackage").is_dir())
+
     def test_intentionally_linked_packages_directory_is_supported(self):
         shared = self.project_root.parent / "shared"
         shared.mkdir()

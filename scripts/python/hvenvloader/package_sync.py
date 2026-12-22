@@ -219,65 +219,54 @@ def _is_directory_link(path):
     return bool(file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def _clear_editable_package_dir(editable_package_path):
-    if editable_package_path.exists() or editable_package_path.is_symlink():
-        if _is_directory_link(editable_package_path) or not editable_package_path.is_dir():
-            print(
-                "hvenvloader: refusing to clear editable package path because "
-                "it is not a managed directory: {}".format(editable_package_path),
-                file=sys.stderr,
-            )
+def _is_generated_overlay(path):
+    if _is_directory_link(path) or not path.is_dir():
+        return False
+    links, json_names = set(), set()
+    for child in path.iterdir():
+        if _is_directory_link(child):
+            links.add(child.name)
+        elif child.is_file() and child.suffix == ".json":
+            json_names.add(child.stem)
+        else:
             return False
-    else:
-        editable_package_path.mkdir(parents=True)
-
-    for child in editable_package_path.iterdir():
-        try:
-            if child.is_dir() and not child.is_symlink():
-                child.rmdir()
-            else:
-                child.unlink()
-        except OSError as exc:
-            print(
-                "hvenvloader: failed to remove generated editable package entry {}: {}".format(
-                    child,
-                    exc,
-                ),
-                file=sys.stderr,
-            )
-    return True
+    return links == json_names
 
 
 def _remove_legacy_editable_package_dir(site_packages_path):
     legacy_path = site_packages_path / LEGACY_EDITABLE_PACKAGE_DIR_NAME
-    if not legacy_path.is_dir() or _is_directory_link(legacy_path):
+    if not legacy_path.exists():
+        return
+    if not _is_generated_overlay(legacy_path):
+        print("hvenvloader: keeping unrecognized legacy overlay: {}".format(legacy_path), file=sys.stderr)
+        return
+    shutil.rmtree(legacy_path)
+
+
+def _replace_overlay(path, packages):
+    if _is_directory_link(path.parent) or (os.path.lexists(path) and not _is_generated_overlay(path)):
+        raise ValueError("Refusing to replace an unmanaged NVHP overlay: {}".format(path))
+    if not packages and not path.exists():
         return
 
-    children = list(legacy_path.iterdir())
-    if any(
-        not (child.is_file() and child.suffix == ".json")
-        and not _is_directory_link(child)
-        for child in children
-    ):
-        print(
-            "hvenvloader: not removing legacy editable package directory because "
-            "it contains an unrecognized entry: {}".format(legacy_path),
-            file=sys.stderr,
-        )
-        return
-
-    if not _clear_editable_package_dir(legacy_path):
-        return
-    try:
-        legacy_path.rmdir()
-    except OSError as exc:
-        print(
-            "hvenvloader: failed to remove legacy editable package directory {}: {}".format(
-                legacy_path,
-                exc,
-            ),
-            file=sys.stderr,
-        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".overlay-") as staging:
+        staged = Path(staging) / "new"
+        previous = Path(staging) / "old"
+        for package in packages:
+            try:
+                _sync_editable_package(staged, package)
+            except OSError as exc:
+                raise OSError("Failed to sync editable NVHP {}: {}".format(package, exc)) from exc
+        if path.exists():
+            path.rename(previous)
+        if packages:
+            try:
+                staged.rename(path)
+            except OSError:
+                if previous.exists():
+                    previous.rename(path)
+                raise
 
 
 def _same_resolved_path(left, right):
@@ -289,7 +278,8 @@ def _same_resolved_path(left, right):
 
 def _create_windows_directory_link(source_path, link_path):
     result = subprocess.run(
-        ["cmd", "/c", "mklink", "/J", str(link_path), str(source_path)],
+        'cmd.exe /d /v:off /s /c mklink /J "%HV_LINK%" "%HV_SOURCE%"',
+        env=dict(os.environ, HV_LINK=str(link_path), HV_SOURCE=str(source_path)),
         capture_output=True,
         check=False,
     )
@@ -324,9 +314,6 @@ def _create_directory_link(source_path, link_path):
 
 def _sync_editable_package(editable_package_path, package_dir):
     source_json_path = package_dir / "hpackage.json"
-    if not source_json_path.is_file():
-        return
-
     link_path = editable_package_path / package_dir.name
     _create_directory_link(package_dir, link_path)
 
@@ -404,52 +391,15 @@ def _discover_editables(site):
 def sync_houdini_package_jsons(site_packages_path, editable_package_path=None):
     site_packages_path = Path(site_packages_path)
     if not site_packages_path.is_dir():
-        return
+        raise FileNotFoundError("Missing site-packages: {}".format(site_packages_path))
 
-    paths, editable_package_dirs = _discover_editables(site_packages_path)
-    _write_python_paths_file(site_packages_path, paths)
+    paths, packages = _discover_editables(site_packages_path)
     _remove_legacy_editable_package_dir(site_packages_path)
-
     _sync_regular_packages(site_packages_path)
-
-    if editable_package_path is None:
-        return
-
-    editable_package_path = Path(editable_package_path)
-    if not editable_package_dirs:
-        if editable_package_path.exists() or editable_package_path.is_symlink():
-            if not _clear_editable_package_dir(editable_package_path):
-                _remove_stale_editable_bootstrap_json(site_packages_path)
-                return
-            try:
-                editable_package_path.rmdir()
-            except OSError:
-                pass
+    if editable_package_path is not None:
+        _replace_overlay(Path(editable_package_path), packages)
         _remove_stale_editable_bootstrap_json(site_packages_path)
-        return
-
-    _remove_stale_editable_bootstrap_json(site_packages_path)
-    if not _clear_editable_package_dir(editable_package_path):
-        return
-
-    synced_count = 0
-    for package_dir in editable_package_dirs:
-        try:
-            _sync_editable_package(editable_package_path, package_dir)
-            synced_count += 1
-        except OSError as exc:
-            print(
-                "hvenvloader: failed to sync editable NVHP {}: {}".format(
-                    package_dir,
-                    exc,
-                ),
-                file=sys.stderr,
-            )
-    if not synced_count:
-        try:
-            editable_package_path.rmdir()
-        except OSError:
-            pass
+    _write_python_paths_file(site_packages_path, paths)
 
 
 def main(argv):
@@ -460,7 +410,11 @@ def main(argv):
     if len(argv) == 3:
         editable_package_path = argv[2]
 
-    sync_houdini_package_jsons(argv[1], editable_package_path)
+    try:
+        sync_houdini_package_jsons(argv[1], editable_package_path)
+    except (OSError, ValueError) as exc:
+        print("hvenvloader: package sync failed: {}".format(exc), file=sys.stderr)
+        return 1
     return 0
 
 

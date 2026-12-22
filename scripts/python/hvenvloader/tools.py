@@ -1429,18 +1429,7 @@ def _create_directory_junction(source_dir, destination_dir):
     source_dir = Path(source_dir).resolve()
     destination_dir = Path(destination_dir)
     destination_dir.parent.mkdir(parents=True, exist_ok=True)
-    if os.name == "nt":
-        result = subprocess.run(
-            ["cmd.exe", "/d", "/c", "mklink", "/J", str(destination_dir), str(source_dir)],
-            capture_output=True,
-            check=False,
-        )
-        result = _decode_completed_process_output(result)
-        if result.returncode != 0:
-            output = ((result.stdout or "") + (result.stderr or "")).strip()
-            raise RuntimeError(output or "Could not create directory junction.")
-    else:
-        destination_dir.symlink_to(source_dir, target_is_directory=True)
+    package_sync._create_directory_link(source_dir, destination_dir)
 
 
 def _validate_houdini_package_json(package_json):

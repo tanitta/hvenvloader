@@ -272,16 +272,46 @@ class PackageSyncTest(unittest.TestCase):
             self.editable_package_path,
         )
 
-        package_sync.sync_houdini_package_jsons(
-            self.site_packages_path,
-            self.editable_package_path,
-        )
-
+        with self.assertRaisesRegex(ValueError, "unmanaged"):
+            package_sync.sync_houdini_package_jsons(
+                self.site_packages_path,
+                self.editable_package_path,
+            )
         self.assertEqual(sentinel_path.read_text(encoding="utf-8"), "keep me\n")
         self.assertEqual(
             self.editable_package_path.resolve(),
             external_path.resolve(),
         )
+
+    def test_editable_failure_keeps_last_good_overlay_and_returns_nonzero(self):
+        source, data, _ = self._add_editable_package()
+        overlay = self.editable_package_path
+        args = ["sync", str(self.site_packages_path), str(overlay)]
+        self.assertEqual(package_sync.main(args), 0)
+        (source / "hpackage.json").write_text("{}")
+        with patch.object(package_sync, "_create_directory_link", side_effect=OSError("denied")):
+            self.assertEqual(package_sync.main(args), 1)
+        self.assertEqual((overlay / "SomePackage.json").read_text(), data)
+        self.assertEqual((overlay / source.name).resolve(), source.resolve())
+        self.assertEqual(package_sync.main(args), 0)
+        self.assertEqual((overlay / "SomePackage.json").read_text(), "{}")
+        self.assertTrue((source / "hpackage.json").exists())
+
+    def test_unrecognized_overlay_contents_and_missing_venv_stop_sync(self):
+        overlay = self.editable_package_path
+        overlay.mkdir(parents=True)
+        keep = overlay / "unrelated.json"
+        keep.touch()
+        for site in (self.site_packages_path, self.root_path / "missing"):
+            self.assertNotEqual(package_sync.main(["sync", str(site), str(overlay)]), 0)
+            self.assertTrue(keep.is_file())
+
+    def test_directory_link_preserves_shell_metacharacters(self):
+        source = self.root_path / "source&%PATH%!"
+        source.mkdir()
+        link = self.root_path / "link&%PATH%!"
+        package_sync._create_directory_link(source, link)
+        self.assertEqual(link.resolve(), source.resolve())
 
     def test_uv_remove_keeps_regular_direct_install_in_site_packages(self):
         package_dir = self.site_packages_path / "SomePackage"

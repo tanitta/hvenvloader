@@ -1,4 +1,6 @@
 import importlib
+import importlib.util
+import json
 import os
 from pathlib import Path
 import runpy
@@ -53,7 +55,7 @@ class StartupTests(unittest.TestCase):
         self.startup.install()
         module = importlib.import_module("hv_example_module")
         sample = module.Sample()
-        with patch.object(self.startup.site, "addsitedir") as add:
+        with patch.object(self.startup.package_sync, "_discover_editables") as add:
             for event in ("BeforeSave", "AfterSave", "BeforeLoad", "AfterLoad", "BeforeClear", "AfterClear"):
                 self.callbacks[0](event)
                 self.assertIsInstance(sample, importlib.import_module("hv_example_module").Sample)
@@ -65,9 +67,61 @@ class StartupTests(unittest.TestCase):
         self.assertNotIn(str(self.site), sys.path)
         self.assertNotIn("hv_example_module", sys.modules)
 
+    def _flat_editable(self, job, value):
+        site = job / ".venv/Lib/site-packages"
+        dist = site / "hvflat-1.0.dist-info"
+        dist.mkdir(parents=True)
+        checkout = job / "checkout"
+        package = checkout / "hvflat"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("VALUE = {!r}".format(value))
+        (dist / "top_level.txt").write_text("hvflat\n")
+        (dist / "direct_url.json").write_text(json.dumps({
+            "url": checkout.as_uri(), "dir_info": {"editable": True}
+        }))
+        (site / "finder.pth").write_text("import sys; sys.meta_path.append('test_finder')\n")
+        return checkout
+
+    def test_switch_requires_restart_even_if_first_import_would_happen_after_switch(self):
+        first = self._flat_editable(self.job, "A")
+        second_job = self.job / "second"
+        second = self._flat_editable(second_job, "B")
+        with patch.object(sys, "meta_path", list(sys.meta_path)):
+            self.startup.install()
+            self.assertNotIn("test_finder", sys.meta_path)
+            self.assertIn(str(first), sys.path)
+            self.job = second_job
+            with patch.object(self.startup, "_warn") as warning:
+                self.callbacks[0]("AfterSave")
+                self.callbacks[0]("AfterLoad")
+                warning.assert_called_once()
+                self.assertIn("Restart Houdini", warning.call_args.args[0])
+            self.assertNotIn(str(first), sys.path)
+            self.assertNotIn(str(second), sys.path)
+            self.assertIsNone(importlib.util.find_spec("hvflat"))
+
+    def test_switch_via_missing_job_does_not_bypass_restart(self):
+        self._flat_editable(self.job, "first")
+        self.startup.install()
+        self.assertEqual(importlib.import_module("hvflat").VALUE, "first")
+        self.job /= "empty"
+        self.callbacks[0]("AfterClear")
+        self.assertNotIn("hvflat", sys.modules)
+        self._flat_editable(self.job, "second")
+        self.assertFalse(self.startup.load_python_packages())
+        self.assertIsNone(importlib.util.find_spec("hvflat"))
+
     def test_leaves_preexisting_paths_alone(self):
         sys.path.append(str(self.site))
         self.startup.install()
         self.job /= "other"
         self.callbacks[0]("AfterSave")
         self.assertIn(str(self.site), sys.path)
+
+    def test_keeps_existing_modules_below_an_added_path(self):
+        original = SimpleNamespace(__file__=str(self.site / "preexisting.py"))
+        sys.modules["preexisting"] = original
+        self.startup.install()
+        self.job /= "empty"
+        self.callbacks[0]("AfterClear")
+        self.assertIs(sys.modules["preexisting"], original)

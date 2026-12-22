@@ -23,10 +23,10 @@ If this skill was installed without the surrounding plugin repository, locate th
 
 - The project launcher and `.venv` belong together at the Houdini project root.
 - A launcher-mode start exposes the `.venv` Python packages and synchronizes NVHP package JSON files for Houdini discovery.
-- The Python 3.11 and 3.13 non-launcher fallback adds project Python packages but does not provide full NVHP discovery. Do not present normal Houdini startup as equivalent to the generated launcher.
+- The Python 3.11 and 3.13 non-launcher fallback adds project Python packages but does not provide full NVHP discovery. It skips executable .pth lines. Restart Houdini before activating another project environment.
 - An NVHP is a Python distribution whose import package contains both `__init__.py` and `hpackage.json`, normally under `src/<import-package>/`.
 - Houdini assets live below that same import package in standard directories such as `otls`, `scripts`, `toolbar`, `python_panels`, or `desktop` and must be included as Python package data.
-- Editable installs use distribution metadata and the generated `.hvenvloader/editable_packages/` overlay. Diagnose or regenerate that overlay; do not treat it as hand-maintained source.
+- Editable installs use distribution metadata and the generated `.hvenvloader/editable_packages/` overlay. If an editable source is missing, restore or update the installation before regenerating the overlay.
 
 ## Choose the workflow
 
@@ -36,7 +36,7 @@ Confirm the intended project root and Houdini Python version. Prefer the existin
 
 For custom launcher generation, copy the platform template to `houdini.user.bat` or `houdini.user.sh` in the hvenvloader installation root, not the consuming project root. Shelf and CLI generation prefer that user template when present and fall back to `houdini.bat` or `houdini.sh`. CLI `--hvenvloader` selects the template root. Output in the project remains `houdini.bat` or `houdini.sh`, with the usual `@HOUDINI_EXE@`, `@HOUDINI_USER_PREF_DIR@`, and `@HVENVLOADER@` replacements. Regenerate existing project launchers to apply changes; preserve user templates and keep them out of commits.
 
-After setup, verify that `.venv`, `pyproject.toml`, `uv.lock` when applicable, and the platform launcher agree on the same project root. Use `uv sync` only when dependency installation or repair is part of the request.
+Check that the launcher and `.venv` share the project root and that the local `.python-version` matches Houdini. A uv workspace may share the parent lockfile. For member environments, use hvenvloader to target the local interpreter and `.venv`. Use `uv sync` only when dependency installation or repair is part of the request.
 
 ### Create or modify an NVHP
 
@@ -76,7 +76,7 @@ The package ships a Houdini-free CLI: `python -m hvenvloader` (module under `scr
 - `nvhp create <name> [path]`: creates an NVHP project folder (same layout as the Create NVHP shelf tool). Flags: `--package-name`, `--env-var`, `--version`, `--description`, `--requires-python`, `--subdirs`, `--no-readme`, `--force`, `--sync`.
 - `nvhp export <package_dir> <export_dir>`: exports an NVHP to a vanilla Houdini Package layout. Flag: `--force`.
 - `launcher write [path]`: writes `houdini.bat` / `houdini.sh` from the user template when present, otherwise the bundled template and requires `--force` to overwrite a launcher. Use `--hvenvloader` to select the installation directory.
-- `uv [path] <uv args...>`: runs `uv` in the project directory and streams output.
+- `uv [path] <uv args...>`: runs `uv` in the project directory and prints its output. Options following the program in `uv run` belong to that program.
 
 Prefer the CLI over the shelf tools when Houdini is not running (CI, script-based setup). It shares the same implementation functions as the shelf tools; do not duplicate that logic.
 

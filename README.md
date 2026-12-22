@@ -73,6 +73,8 @@ CLI replacement requires `--force`. Use `init --launcher --force` to regenerate 
 
 The launcher uses the adjacent `.venv`. The `--no-workspace` flag prevents `uv init` from registering new projects in a parent's `pyproject.toml`. If the parent already lists the child as a workspace member, uv still shares the workspace lockfile. hvenvloader sets `UV_PROJECT_ENVIRONMENT` to the child project's `.venv` for sync and dependency changes.
 
+In a workspace, pin Houdini's Python version in the member's `.python-version`. For project operations such as `uv sync`, `add`, `remove` and `run`, hvenvloader uses this pin or the major/minor version of the existing local environment. Explicit `--python` and `UV_PYTHON` overrides take precedence in the CLI's uv pass-through. Options following the program in `uv run` are passed to that program.
+
 When exactly one versioned hython such as `hython3.13.exe` is present beside the Houdini executable, generation and startup check the Python major/minor version. The standard launcher stops on a mismatch, a missing project interpreter or a package sync error.
 
 ### Save and Restart (Windows)
@@ -92,6 +94,8 @@ The restart tool clears inherited Houdini/Python configuration before rerunning
 the launcher and preserves `$JOB`. Custom settings required at startup should
 be provided by the launcher or package configuration. Custom package environment
 variables outside the Houdini/Python namespaces remain inherited.
+
+Custom BAT templates should pass `"%HVENVLOADER_RESTART_HIP%"` to the launch command as in the standard template. If a wrapper reads this variable directly, verify that it opens the saved HIP before adding a standalone `REM HVENVLOADER_RESTART_SUPPORTED=1` line to the BAT. Save and Restart stops before saving or exiting if it cannot detect restart support.
 
 To customize the Windows launcher template, copy `houdini.bat` to
 `houdini.user.bat` **in the hvenvloader installation directory** and edit the copy.
@@ -148,13 +152,19 @@ The dialog previews the destination state and detects package JSON files in the 
 
 Keep the source JSON separate from the managed copy. If `packages` points to a shared directory, hvenvloader records its target during installation. A change to that target blocks updates and removal. Restore the original link before retrying.
 
+For an older installation with no recorded link target, select the package in **Manage Regular Packages**. Click **Confirm Location** only if the displayed path matches the original shared directory. The tool verifies the installed JSON and package location before recording the target.
+
+**Copy** checks the directory identity and contents before replacing or deleting it. For copies without a recorded digest, the tool compares the installation with the original source. If verification fails, move the installed directory outside `packages` and merge any changes into the source before retrying. On Windows, use the original capitalization of the registered package name.
+
 After upgrading hvenvloader, regenerate the launcher in each existing project. An old launcher may continue to use the legacy editable overlay path inside `.venv`.
 
 ## Non-Launcher Behavior
 
-Normal startup uses `python3.11libs/ready.py` or `python3.13libs/ready.py` according to Houdini's Python version. Saving or reloading a HIP preserves imported modules while the environment stays the same. Restart Houdini after switching `$JOB` to another environment to clear any cached references.
+Normal startup uses `python3.11libs/ready.py` or `python3.13libs/ready.py` according to Houdini's Python version. Saving or reloading a HIP preserves imported modules while the environment stays the same.
 
-In this mode, hvenvloader only adds `$JOB/.venv` `site-packages` to Houdini's Python path. NVHP files from installed Python packages are not loaded in non-launcher fallback mode. Use the generated launcher when you need NVHP discovery from `.venv`.
+When a save, load or clear event detects that `$JOB` points to another environment, hvenvloader removes the search paths it added. Native extensions and object references can survive the switch. Restart Houdini to activate a different `.venv`.
+
+The fallback adds `site-packages` from `$JOB/.venv`, path entries from `.pth` files and editable source roots identified from metadata. It skips executable import lines in `.pth` files. Use the generated launcher for NVHP settings and assets.
 
 ## Usage
 
@@ -170,6 +180,8 @@ hvenvloader loads NVHP `.json` files that are distributed inside Python packages
 
 The easiest way to start is to run `venv > Create NVHP` in Houdini. The shelf tool opens a dialog where you can choose the save directory, project name, Python import name, Houdini environment variable name, Python requirement, and standard Houdini directories to include. It then creates the Python package layout, `pyproject.toml`, and `hpackage.json` for you.
 
+**Overwrite existing files** and `nvhp create --force` replace `pyproject.toml`, `hpackage.json` and, if selected, `README.md`. They preserve existing `__init__.py` and `.gitkeep` files. Creation stops before writing through links or junctions in the generated project tree.
+
 An NVHP is intentionally hvenvloader-native. It is not a standalone vanilla Houdini Package source layout. The Python import package root is the Houdini package root, so `__init__.py` and `hpackage.json` live next to each other under `src/<package>/`. Python code should be imported as a normal Python package instead of being placed under Houdini's `scripts/python` package path convention.
 
 The important convention is that each Python import package that provides an NVHP contains a file named `hpackage.json`. The launcher scans `.venv` metadata and package directories, and when it finds `<package>/hpackage.json`, it exposes that JSON through `HOUDINI_PACKAGE_DIR` so Houdini can discover it.
@@ -177,6 +189,8 @@ The important convention is that each Python import package that provides an NVH
 For regular installs, hvenvloader copies `hpackage.json` to `site-packages/<package>.json` and records the filename and digest in `_hvenvloader_regular_packages.state` beside it. After `uv remove` or a switch to editable, the next sync removes only files matching that record. Untracked JSONs from earlier versions and hand-edited files are preserved. Houdini reads both files if an editable NVHP has the same name as a JSON left in `site-packages`. The launcher stops and reports that path. Check the regular installation and move any obsolete JSON out of `site-packages` before retrying.
 
 For editable installs, hvenvloader uses `.dist-info/direct_url.json` and `top_level.txt` to find the checkout. It stages `<package>.json` and a directory link to the source package under `<project-root>/.hvenvloader/editable_packages/`. The launcher adds this overlay to `HOUDINI_PACKAGE_DIR`. The next sync removes the overlay when the last editable NVHP is gone. The Python search path includes path entries from `.pth` files and import roots identified from metadata for conventional flat and `src/` layouts.
+
+If an editable installation still points to a missing checkout, the launcher stops and leaves the previous sync output intact. Restore the checkout, reinstall it as editable from its new location, or use `uv remove` if the dependency is no longer needed.
 
 Because NVHPs rely on this `.venv` layout, install them with uv and start Houdini through the generated hvenvloader launcher. Installing the source checkout directly as a regular Houdini Package is not supported. This tradeoff keeps imports consistent between Houdini, `uv run`, tests, and build scripts.
 

@@ -182,6 +182,23 @@ class LocalPackageManagementTest(unittest.TestCase):
         self.assertEqual(installed["package_json"].read_text(), self.package_json_text)
         self.assertTrue(self.source_dir.is_dir())
 
+    def test_moved_source_leaves_a_removable_managed_link(self):
+        result = tools.install_local_houdini_package(
+            self.project_root, self.source_dir, self.source_json
+        )
+        moved = self.source_dir.with_name("moved")
+        self.source_dir.rename(moved)
+        status = tools.local_package_status(self.project_root, "SomePackage")
+        self.assertIn(status["directory_state"], ("junction", "symlink"))
+        self.assertEqual(status["link_target"], self.source_dir.resolve())
+        with self.assertRaises(FileExistsError):
+            tools.install_local_houdini_package(
+                self.project_root, moved, moved / self.source_json.name
+            )
+        tools.remove_local_houdini_package(self.project_root, "SomePackage")
+        self.assertFalse(os.path.lexists(result["package_dir"]))
+        self.assertTrue((moved / self.source_json.name).is_file())
+
     def test_junction_install_and_remove_preserves_source(self):
         result = tools.install_local_houdini_package(
             self.project_root,

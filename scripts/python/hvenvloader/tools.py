@@ -377,9 +377,7 @@ def _stale_editable_bootstrap_json_path(site_packages_path):
 
 
 def _remove_generated_package_link(link_path, package_dir):
-    if link_path is None:
-        return False
-    if not link_path.exists() and not link_path.is_symlink():
+    if link_path is None or not _is_directory_link(link_path):
         return False
 
     try:
@@ -388,10 +386,7 @@ def _remove_generated_package_link(link_path, package_dir):
     except OSError:
         return False
 
-    if link_path.is_dir() and not link_path.is_symlink():
-        link_path.rmdir()
-    else:
-        link_path.unlink()
+    _remove_directory_link(link_path)
     return True
 
 
@@ -1414,15 +1409,16 @@ def _is_directory_link(path):
 
 def _remove_directory_link(path):
     path = Path(path)
-    if path.is_dir() and not path.is_symlink():
-        path.rmdir()
-    else:
+    if path.is_symlink():
         path.unlink()
+    else:
+        # Windows junctions require rmdir even after the target has moved.
+        path.rmdir()
 
 
 def _remove_local_package_path(path):
     path = Path(path)
-    if not path.exists() and not path.is_symlink():
+    if not os.path.lexists(path):
         return
     if _is_directory_link(path):
         _remove_directory_link(path)
@@ -1491,7 +1487,7 @@ def local_package_status(project_root, package_name, source_dir=None, package_js
     state = _read_local_package_state(project_root)
     record = state["packages"].get(package_name)
 
-    if not package_dir.exists() and not package_dir.is_symlink():
+    if not os.path.lexists(package_dir):
         directory_state = "missing"
         link_target = None
     elif _is_directory_link(package_dir):
@@ -1587,7 +1583,7 @@ def install_local_houdini_package(
                 raise ValueError("Package destination would replace its own source: {}".format(source))
 
     packages_dir.mkdir(parents=True, exist_ok=True)
-    destination_exists = destination_dir.exists() or destination_dir.is_symlink()
+    destination_exists = os.path.lexists(destination_dir)
     json_exists = destination_json.exists()
 
     same_junction = False
@@ -1669,7 +1665,7 @@ def remove_local_houdini_package(project_root, package_name, force=False):
                 "Installed package JSON was modified after installation; use force to remove it."
             )
 
-    if mode == "junction" and (package_dir.exists() or package_dir.is_symlink()):
+    if mode == "junction" and os.path.lexists(package_dir):
         if not _is_directory_link(package_dir):
             raise RuntimeError(
                 "Refusing to remove a junction that has been replaced by a real directory: {}".format(
@@ -1687,7 +1683,7 @@ def remove_local_houdini_package(project_root, package_name, force=False):
         except KeyError:
             raise RuntimeError("Managed junction record has no source directory.")
         _remove_directory_link(package_dir)
-    elif mode == "copy" and (package_dir.exists() or package_dir.is_symlink()):
+    elif mode == "copy" and os.path.lexists(package_dir):
         if _is_directory_link(package_dir) or not package_dir.is_dir():
             raise RuntimeError(
                 "Refusing to remove a copied package that is no longer a real directory: {}".format(

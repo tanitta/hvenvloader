@@ -57,6 +57,33 @@ def uv_command_options(args):
     return command, options
 
 
+def local_python_request(root):
+    """Keep uv from selecting the workspace root's interpreter for a member."""
+    root = Path(root)
+    pin = root / ".python-version"
+    if pin.is_file():
+        for line in pin.read_text(encoding="utf-8-sig").splitlines():
+            request = line.strip()
+            if request and not request.startswith("#"):
+                return request
+
+    # Existing projects may have been initialized without a pin. Preserve
+    # their ABI, but let uv select an interpreter when creating a fresh venv.
+    config = root / ".venv" / "pyvenv.cfg"
+    if config.is_file():
+        return _config_version(config)
+    return None
+
+
+def _config_version(config):
+    match = re.search(
+        r"^version(?:_info)?\s*=\s*(\d+\.\d+)\b",
+        config.read_text(encoding="utf-8"),
+        flags=re.MULTILINE,
+    )
+    return match[1] if match else None
+
+
 def check_venv(root, expected=None):
     """Verify the environment the launcher will actually use, without importing it."""
     venv = Path(root) / ".venv"
@@ -64,18 +91,14 @@ def check_venv(root, expected=None):
     config = venv / "pyvenv.cfg"
     if not python.is_file() or not config.is_file():
         raise ValueError("No working Python environment at {}. Run uv sync for this project.".format(venv))
-    version = re.search(
-        r"^version(?:_info)?\s*=\s*(\d+\.\d+)\b",
-        config.read_text(encoding="utf-8"),
-        flags=re.MULTILINE,
-    )
+    version = _config_version(config)
     if not version:
         raise ValueError("Cannot determine the Python version from {}".format(config))
     requested = re.fullmatch(r"(\d+\.\d+)(?:\.\d+)?", expected or "")
-    if requested and requested[1] != version[1]:
+    if requested and requested[1] != version:
         raise ValueError(
             "{} uses Python {}, expected {}. Sync the project with the matching Python version.".format(
-                venv, version[1], requested[1]
+                venv, version, requested[1]
             )
         )
-    return version[1]
+    return version

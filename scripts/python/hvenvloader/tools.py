@@ -16,7 +16,9 @@ from pathlib import Path
 from . import package_sync
 from .launcher import launcher_name, launcher_path, write_launcher
 from .launcher import launcher_template_path as launcher_template_path
-from .project import check_venv, python_version_tag, uv_command_options, uv_init_args, uv_sync_args
+from .project import (
+    check_venv, local_python_request, python_version_tag, uv_command_options, uv_init_args, uv_sync_args,
+)
 
 
 DEFAULT_HOUDINI_SUBDIRS = (
@@ -207,12 +209,20 @@ def run_uv(args, cwd, *, managed=True):
     env = _uv_subprocess_env()
     # Keep ordinary CLI operations on the same environment as the shelf. Allow
     # an explicit uv project or script selection to control its own environment.
-    _, options = uv_command_options(args)
-    redirect = {"--project", "--directory", "--script", "-s", "--gui-script", "--active", "--no-project", "--isolated"}
+    command, options = uv_command_options(args)
+    redirect = {
+        "--project", "--directory", "--script", "-s", "--gui-script", "--active", "--no-project", "--isolated",
+    }
+    version = None
     if managed or ((Path(cwd) / "pyproject.toml").is_file() and options.isdisjoint(redirect)):
         env.pop("UV_PROJECT", None)
         # uv otherwise resolves a relative .venv against the workspace root.
         env["UV_PROJECT_ENVIRONMENT"] = str(Path(cwd).resolve() / ".venv")
+        if command in {"sync", "add", "remove", "run", "lock", "tree"}:
+            if options.isdisjoint({"--python", "-p"}) and (managed or not env.get("UV_PYTHON")):
+                version = local_python_request(cwd)
+                if version:
+                    env["UV_PYTHON"] = version
     result = subprocess.run(
         ["uv"] + list(args),
         cwd=str(cwd),
@@ -221,7 +231,8 @@ def run_uv(args, cwd, *, managed=True):
         check=False,
     )
     if managed and args and args[0] == "sync" and result.returncode == 0:
-        version = args[args.index("--python") + 1] if "--python" in args else None
+        if "--python" in args:
+            version = args[args.index("--python") + 1]
         check_venv(cwd, version)
     return _decode_completed_process_output(result)
 

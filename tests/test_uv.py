@@ -50,6 +50,38 @@ class UvTests(unittest.TestCase):
                 expected = str(self.child / ".venv") if local else None
                 self.assertEqual(self._env(args).get("UV_PROJECT_ENVIRONMENT"), expected)
 
+    def test_local_pin_respects_explicit_uv_overrides(self):
+        (self.child / ".python-version").write_text("# Houdini\n3.13\n")
+        for command in ("add", "remove", "sync", "lock", "tree", "run"):
+            self.assertEqual(self._env([command])["UV_PYTHON"], "3.13")
+        self.assertEqual(self._env(["run", "tool", "--python", "other"])["UV_PYTHON"], "3.13")
+        for args in (["sync", "--python=3.11"], ["run", "-p", "3.12", "python"],
+                     ["run", "--project", "elsewhere", "tool"], ["pip", "list"]):
+            self.assertNotIn("UV_PYTHON", self._env(args))
+        with patch.dict(os.environ, UV_PYTHON="3.12"):
+            self.assertEqual(self._env(["run", "python"])["UV_PYTHON"], "3.12")
+
+    @unittest.skipUnless(shutil.which("uv"), "requires uv")
+    def test_workspace_pin_cannot_recreate_child_venv(self):
+        version = project.python_version_tag()
+        # Deliberately unavailable, so following the parent's pin always fails,
+        # even on machines without a second Python installation.
+        (self.parent / ".python-version").write_text("3.99")
+        pin = self.child / ".python-version"
+        pin.write_text(version)
+        self.assertEqual(cli.main(["init", str(self.child), "--sync"]), 0)
+        marker = self.child / ".venv/keep"
+        marker.touch()
+        for has_pin in (True, False):
+            with self.subTest(has_pin=has_pin):
+                if not has_pin:
+                    pin.unlink()
+                self.assertEqual(cli.main(["init", str(self.child), "--sync"]), 0)
+                self.assertEqual(cli.main(["uv", str(self.child), "run", "python", "-V"]), 0)
+                self.assertEqual(project.check_venv(self.child), version)
+                self.assertTrue(marker.is_file())
+        self.assertFalse((self.parent / ".venv").exists())
+
     @unittest.skipUnless(shutil.which("uv"), "requires uv")
     def test_run_program_receives_project_argument_in_child_venv(self):
         version = project.python_version_tag()

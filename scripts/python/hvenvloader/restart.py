@@ -23,6 +23,18 @@ def restart_environment(source):
     return env
 
 
+def _supports_restart(text):
+    # The saved-JOB preamble also mentions the variable. Look for the quoted
+    # HIP argument in a launch command, or an explicit opt-in for custom wrappers.
+    for line in text.splitlines():
+        command = line.strip().lstrip('@').strip().lower()
+        if command == 'rem hvenvloader_restart_supported=1':
+            return True
+        if command.startswith(('"', 'houbridge ', 'start ', 'call ')) and ' "%hvenvloader_restart_hip%"' in command:
+            return True
+    return False
+
+
 def restart_tool():
     import hou
     if os.name != 'nt':
@@ -35,8 +47,11 @@ def restart_tool():
         launcher = Path(launcher).resolve()
         if not launcher.is_file():
             raise RuntimeError('Project houdini.bat was not found. Set $JOB to your project root.')
-        if 'HVENVLOADER_RESTART_HIP' not in launcher.read_text(encoding='utf-8-sig'):
-            raise RuntimeError('Update this project launcher using venv > uv > Write Houdini launcher first.')
+        if not _supports_restart(launcher.read_text(encoding='utf-8-sig')):
+            raise RuntimeError(
+                'The launcher does not indicate that it opens the saved HIP. '
+                'Check your custom template and regenerate via venv > uv > Write Houdini launcher.'
+            )
         python = launcher.parent / '.venv' / 'Scripts' / 'python.exe'
         if not python.is_file():
             raise RuntimeError('Project .venv Python was not found: {}'.format(python))

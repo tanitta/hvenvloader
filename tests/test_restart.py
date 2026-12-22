@@ -10,6 +10,9 @@ import venv
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts/python'))
+from hvenvloader.launcher import write_launcher
+
 SCRIPT = ROOT / 'scripts/python/hvenvloader/restart.py'
 spec = importlib.util.spec_from_file_location('restart', SCRIPT)
 restart = importlib.util.module_from_spec(spec)
@@ -17,6 +20,37 @@ spec.loader.exec_module(restart)
 
 
 class RestartTests(unittest.TestCase):
+    def test_restart_capability_requires_a_command_or_custom_opt_in(self):
+        self.assertTrue(restart._supports_restart((ROOT / 'houdini.bat').read_text(encoding='utf-8')))
+        self.assertTrue(restart._supports_restart(
+            'houbridge session new --hcommand "%HOUDINI_EXE%" %* --file "%HVENVLOADER_RESTART_HIP%"'
+        ))
+        self.assertTrue(restart._supports_restart('REM HVENVLOADER_RESTART_SUPPORTED=1\nwrapper.exe %*'))
+        for line in ('rem pass "%HVENVLOADER_RESTART_HIP%"', 'if defined HVENVLOADER_RESTART_HIP (',
+                     'echo "%HVENVLOADER_RESTART_HIP%"', 'set "file=%HVENVLOADER_RESTART_HIP%"'):
+            self.assertFalse(restart._supports_restart(line))
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows restart')
+    def test_saved_job_in_custom_launcher_does_not_enable_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            templates = Path(directory)
+            root = templates / 'job'
+            root.mkdir()
+            (templates / 'houdini.user.bat').write_text('"@HOUDINI_EXE@" %*\n')
+            launcher = write_launcher(root, templates, sys.executable, None, job=str(root))
+            self.assertIn('HVENVLOADER_RESTART_HIP', launcher.read_text(encoding='utf-8'))
+            python = root / '.venv/Scripts/python.exe'
+            python.parent.mkdir(parents=True)
+            python.touch()
+            hou = Mock()
+            hou.getenv.return_value = str(launcher)
+            with patch.dict(sys.modules, hou=hou), patch.object(restart.subprocess, 'Popen') as popen:
+                restart.restart_tool()
+            hou.hipFile.save.assert_not_called()
+            popen.assert_not_called()
+            hou.exit.assert_not_called()
+            self.assertIn('saved HIP', hou.ui.displayMessage.call_args.args[0])
+
     def test_environment(self):
         env = restart.restart_environment({
             'PATH': 'polluted', 'PYTHONPATH': 'old package', 'HOUDINI_PATH': 'old',
@@ -31,7 +65,7 @@ class RestartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             launcher = root / 'houdini.bat'
-            launcher.write_text('HVENVLOADER_RESTART_HIP')
+            launcher.write_text('"%HOUDINI_EXE%" %* "%HVENVLOADER_RESTART_HIP%"')
             python = root / '.venv/Scripts/python.exe'
             python.parent.mkdir(parents=True)
             python.touch()

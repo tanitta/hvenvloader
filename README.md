@@ -146,6 +146,8 @@ The package directory has three installation modes:
 
 The dialog previews the destination state and detects package JSON files in the source directory. Installations are recorded in `<project-root>/.hvenvloader/local_packages.json`; **Remove Managed** only removes recorded JSONs and directories. None-mode directories are never removed. Restart Houdini after installing, updating, or removing a package.
 
+Keep the source JSON separate from the managed copy. If `packages` points to a shared directory, hvenvloader records its target during installation. A change to that target blocks updates and removal. Restore the original link before retrying.
+
 After upgrading hvenvloader, regenerate the launcher in each existing project. An old launcher may continue to use the legacy editable overlay path inside `.venv`.
 
 ## Non-Launcher Behavior
@@ -172,7 +174,7 @@ An NVHP is intentionally hvenvloader-native. It is not a standalone vanilla Houd
 
 The important convention is that each Python import package that provides an NVHP contains a file named `hpackage.json`. The launcher scans `.venv` metadata and package directories, and when it finds `<package>/hpackage.json`, it exposes that JSON through `HOUDINI_PACKAGE_DIR` so Houdini can discover it.
 
-For regular installs, hvenvloader copies `hpackage.json` to `site-packages/<package>.json` and records the filename and digest in `_hvenvloader_regular_packages.state` beside it. After `uv remove` or a switch to editable, the next sync removes only files matching that record. Untracked JSONs from earlier versions and hand-edited files are preserved. On a conflict, inspect the reported file and back up anything you need before moving it out of the search path.
+For regular installs, hvenvloader copies `hpackage.json` to `site-packages/<package>.json` and records the filename and digest in `_hvenvloader_regular_packages.state` beside it. After `uv remove` or a switch to editable, the next sync removes only files matching that record. Untracked JSONs from earlier versions and hand-edited files are preserved. Houdini reads both files if an editable NVHP has the same name as a JSON left in `site-packages`. The launcher stops and reports that path. Check the regular installation and move any obsolete JSON out of `site-packages` before retrying.
 
 For editable installs, hvenvloader uses `.dist-info/direct_url.json` and `top_level.txt` to find the checkout. It stages `<package>.json` and a directory link to the source package under `<project-root>/.hvenvloader/editable_packages/`. The launcher adds this overlay to `HOUDINI_PACKAGE_DIR`. The next sync removes the overlay when the last editable NVHP is gone. The Python search path includes path entries from `.pth` files and import roots identified from metadata for conventional flat and `src/` layouts.
 

@@ -2,7 +2,7 @@
 
 Runs without Houdini. Commands mirror the shelf tools:
 
-  hvenv init         # uv init --package --build-backend setuptools + uv sync + launcher
+  hvenv init         # uv init --no-workspace --package --build-backend setuptools + uv sync + launcher
   hvenv nvhp create    # create an NVHP project layout
   hvenv nvhp export    # export an NVHP to a vanilla Houdini Package layout
   hvenv launcher write # write the project launcher from the bundled template
@@ -49,7 +49,7 @@ def generate_launcher_cli(root_path, hvenvloader_root=None, *, force=False, vers
 
 
 def _run_uv_cli(args, cwd, *, managed=True):
-    """Run uv, stream its output, and return the exit code."""
+    """Run uv, print its output, and return the exit code."""
     print("$ uv {}".format(_format_command(args)))
     try:
         result = run_uv(args, cwd, managed=managed)
@@ -221,7 +221,10 @@ def build_parser():
 
     init_parser = subparsers.add_parser(
         "init",
-        help="Create a new project: uv init --package --build-backend setuptools, uv sync, and write the launcher.",
+        help=(
+            "Run uv init --no-workspace --package --build-backend setuptools, "
+            "sync the project, and write the launcher."
+        ),
     )
     init_parser.add_argument(
         "path",
@@ -262,12 +265,12 @@ def build_parser():
     init_parser.add_argument(
         "--no-package",
         action="store_true",
-        help="Use uv init --no-package instead of the installable src-layout project.",
+        help="Run uv init --no-workspace --no-package for a project without an installable package.",
     )
     init_parser.add_argument(
         "--python",
         default=None,
-        help="Python version for uv (defaults to this interpreter's version).",
+        help="Python version for uv. New projects default to the CLI interpreter's version.",
     )
     init_parser.add_argument(
         "--force",
@@ -366,7 +369,7 @@ def build_parser():
 
     uv_parser = subparsers.add_parser(
         "uv",
-        help="Run uv in a project directory and stream its output.",
+        help="Run uv in a project directory and print its output.",
     )
     uv_parser.add_argument(
         "path",

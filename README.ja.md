@@ -140,6 +140,8 @@ package directory には次の3つの導入 mode があります。
 
 dialog は出力先の状態を表示し、source directory 直下の package JSON を自動検出します。導入情報は `<project-root>/.hvenvloader/local_packages.json` に記録され、**Remove Managed** は記録された JSON と directory だけを削除します。None mode の directory は削除しません。導入、更新、削除後は Houdini を再起動してください。
 
+JSON のコピー元とコピー先には別のファイルを指定してください。`packages` が共有ディレクトリへのリンクの場合、インストール時にリンク先を記録します。後からリンク先を変更すると、更新や削除を中止します。元のリンク先に戻してから再実行してください。
+
 hvenvloader の更新後、既存 project では launcher を再生成してください。古い launcher を使い続ける場合、`.venv` 内の旧 editable overlay path を使う可能性があります。
 
 ## Launcher を使わない場合の挙動
@@ -166,7 +168,7 @@ NVHP は意図的に hvenvloader 専用の format です。単体で通常の Ho
 
 重要な convention は、NVHP を提供する各 Python import package が `hpackage.json` という file を含むことです。launcher は `.venv` の metadata と package directory を scan し、`<package>/hpackage.json` を見つけると、その JSON を `HOUDINI_PACKAGE_DIR` 経由で Houdini が discovery できるようにします。
 
-通常のインストールでは、`hpackage.json` を `site-packages/<package>.json` にコピーし、ファイル名とハッシュを同じディレクトリの `_hvenvloader_regular_packages.state` に記録します。`uv remove` で削除したり editable に切り替えたりすると、次の同期で記録と一致する JSON だけを削除します。旧バージョンが作った記録のない JSON や手で編集した JSON は残ります。競合が起きたらエラーに表示されたファイルの内容を確認し、必要なものを退避してください。
+通常のインストールでは、`hpackage.json` を `site-packages/<package>.json` にコピーし、ファイル名とハッシュを同じディレクトリの `_hvenvloader_regular_packages.state` に記録します。`uv remove` で削除したり editable に切り替えたりすると、次の同期で記録と一致する JSON だけを削除します。旧バージョンが作った記録のない JSON や手で編集した JSON は残ります。editable の NVHP と同名の JSON が `site-packages` に残っていると、Houdini が両方の設定を読み込むため、ランチャーは競合するパスを表示して起動を中止します。通常のインストールが残っていないか確認し、不要になった JSON を `site-packages` の外に退避してから再実行してください。
 
 editable インストールでは `.dist-info/direct_url.json` と `top_level.txt` を参照してソースを探します。起動時に `<project-root>/.hvenvloader/editable_packages/` に `<package>.json` とソースへのディレクトリリンクを作ります。このディレクトリを `HOUDINI_PACKAGE_DIR` に追加し、最後の editable NVHP を削除したら次の同期で片付けます。Python の検索パスには `.pth` のパス行に加えて、メタデータから特定できる `src/` 構成とフラット構成の import 元を追加します。
 

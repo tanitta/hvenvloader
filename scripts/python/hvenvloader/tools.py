@@ -16,7 +16,7 @@ from pathlib import Path
 from . import package_sync
 from .launcher import launcher_name, launcher_path, write_launcher
 from .launcher import launcher_template_path as launcher_template_path
-from .project import check_venv, python_version_tag, uv_init_args, uv_sync_args
+from .project import check_venv, python_version_tag, uv_command_options, uv_init_args, uv_sync_args
 
 
 DEFAULT_HOUDINI_SUBDIRS = (
@@ -207,11 +207,9 @@ def run_uv(args, cwd, *, managed=True):
     env = _uv_subprocess_env()
     # Keep ordinary CLI operations on the same environment as the shelf. Allow
     # an explicit uv project or script selection to control its own environment.
-    redirect = {"--project", "--directory", "--script", "--active", "--no-project", "--isolated"}
-    if managed or (
-        (Path(cwd) / "pyproject.toml").is_file()
-        and not any(str(arg).split("=", 1)[0] in redirect for arg in args)
-    ):
+    _, options = uv_command_options(args)
+    redirect = {"--project", "--directory", "--script", "-s", "--gui-script", "--active", "--no-project", "--isolated"}
+    if managed or ((Path(cwd) / "pyproject.toml").is_file() and options.isdisjoint(redirect)):
         env.pop("UV_PROJECT", None)
         # uv otherwise resolves a relative .venv against the workspace root.
         env["UV_PROJECT_ENVIRONMENT"] = str(Path(cwd).resolve() / ".venv")

@@ -23,6 +23,40 @@ def uv_sync_args(version=None):
     return ["sync", "--python", version] if version else ["sync"]
 
 
+# Only options with a separate value affect where the program starts in
+# "uv [global flags] run [flags] program ...". uv itself still parses the argv.
+_UV_VALUE_OPTIONS = frozenset("""
+    --cache-dir --color --allow-insecure-host --config-file --project --directory
+    --extra --no-extra --group --no-group --only-group --env-file --package
+    -w --with --with-editable --with-requirements -p --python --python-platform
+    --index --default-index -i --index-url --extra-index-url -f --find-links
+    --index-strategy --keyring-provider -P --upgrade-package --resolution
+    --prerelease --fork-strategy --exclude-newer --exclude-newer-package
+    --reinstall-package --link-mode -C --config-setting --config-settings-package
+    --no-build-isolation-package --no-build-package --no-binary-package --refresh-package
+""".split())
+
+
+def uv_command_options(args):
+    command = None
+    options = set()
+    tokens = iter(map(str, args))
+    for token in tokens:
+        if token == "--":
+            break
+        if not token.startswith("-") or token == "-":
+            if command is None:
+                command = token
+            elif command == "run":
+                break
+            continue
+        option, separator, _ = token.partition("=")
+        options.add(option)
+        if not separator and option in _UV_VALUE_OPTIONS:
+            next(tokens, None)
+    return command, options
+
+
 def check_venv(root, expected=None):
     """Verify the environment the launcher will actually use, without importing it."""
     venv = Path(root) / ".venv"

@@ -145,6 +145,18 @@ class PackageSyncTest(unittest.TestCase):
             package_sync.sync_houdini_package_jsons(site)
         self.assertTrue(keep.is_file())
 
+    def test_directory_at_path_list_is_protected_before_any_sync_writes(self):
+        site = self.site_packages_path
+        listing = site / package_sync.PYTHON_PATHS_NAME
+        listing.mkdir()
+        keep = listing / "keep.me"
+        keep.write_text("personal")
+        self._add_editable_package()
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            package_sync.sync_houdini_package_jsons(site, self.editable_package_path)
+        self.assertEqual(keep.read_text(), "personal")
+        self.assertFalse(self.editable_package_path.exists())
+
     def test_manifest_write_failure_restores_previous_generated_files(self):
         site = self.site_packages_path
         package = site / "Widget"

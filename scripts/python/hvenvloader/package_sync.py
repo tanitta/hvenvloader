@@ -130,10 +130,17 @@ def _editable_package_dirs(dist_info_path):
     return [path for path in _editable_candidates(dist_info_path) if (path / "hpackage.json").is_file()]
 
 
+def _check_file_destination(path):
+    if _is_directory_link(path) or (os.path.lexists(path) and not path.is_file()):
+        raise ValueError("Expected a regular file at {}".format(path))
+
+
 def _update_files(directory, changes):
     """Stage each write beside its destination, rolling back the set on error."""
     if not changes:
         return
+    for path in changes:
+        _check_file_destination(path)
     with tempfile.TemporaryDirectory(dir=directory, prefix=".hvenv-") as staging, ExitStack() as undo:
         for index, (path, data) in enumerate(changes.items()):
             staged = Path(staging) / str(index)
@@ -377,9 +384,8 @@ def _pth_python_paths(site_packages_path):
 
 def _write_python_paths_file(site_packages_path, paths):
     python_paths_path = site_packages_path / PYTHON_PATHS_NAME
-    if _is_directory_link(python_paths_path):
-        raise ValueError("Refusing a linked Python path list: {}".format(python_paths_path))
     if not paths:
+        _check_file_destination(python_paths_path)
         if python_paths_path.is_file():
             python_paths_path.unlink()
         return
@@ -408,6 +414,7 @@ def sync_houdini_package_jsons(site_packages_path, editable_package_path=None):
     if not site_packages_path.is_dir():
         raise FileNotFoundError("Missing site-packages: {}".format(site_packages_path))
 
+    _check_file_destination(site_packages_path / PYTHON_PATHS_NAME)
     paths, packages = _discover_editables(site_packages_path)
     _remove_legacy_editable_package_dir(site_packages_path)
     _sync_regular_packages(site_packages_path, packages if editable_package_path is not None else ())
